@@ -124,12 +124,12 @@ export default function TenantInbox({
       <div className="tenant-page-heading">
         <div>
           <h1>Inbox</h1>
-          <p>Manage your selected Telegram conversations.</p>
+          <p>Browse conversations shared with this bot.</p>
         </div>
         <div className="tenant-actions">
           <button
-            className="tenant-secondary"
-            disabled={!enabled || !consentGranted || clearing || sending || activating || inbox.changingMode !== null}
+            className="tenant-secondary tenant-bulk-ai"
+            disabled={statusUnavailable || !enabled || !consentGranted || clearing || sending || activating || inbox.changingMode !== null}
             onClick={() => void onAllowAllEligible()}
           >
             Allow AI for eligible chats
@@ -156,7 +156,7 @@ export default function TenantInbox({
       </div>
       <div className="tenant-inbox-summary">
         <span>
-          <ShieldCheck size={16} /> Only your connected conversations
+          <ShieldCheck size={16} /> Telegram chats shared with this bot
         </span>
         <button className="tenant-link" onClick={onSettings}>
           {statusUnavailable

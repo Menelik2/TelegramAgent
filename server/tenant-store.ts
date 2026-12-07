@@ -6,13 +6,13 @@ export type TenantJob = { update_id: string; owner_id: string; connection_id: st
 export const eq = (value: string) => "eq." + encodeURIComponent(value);
 export class TenantSchemaError extends Error {
   readonly code = "tenant_schema_required";
-  constructor(readonly migration: string) {
+  constructor(readonly migration: string, readonly databaseCode?: string) {
     super("Your inbox database needs an update. Ask the operator to complete the database setup, then try again.");
   }
 }
 function schemaMigration(path: string, code: string): string {
   if (path.startsWith("rpc/tenant_ingest_with_contact")) return "20261207010000_tenant_contact_labels.sql";
-  if (path.startsWith("rpc/tenant_save_reply_draft")) return "20261207000000_tenant_reply_drafts.sql";
+  if (path.startsWith("tenant_messages?select=ai_draft") || path.startsWith("rpc/tenant_save_reply_draft")) return "20261207000000_tenant_reply_drafts.sql";
   if (path.startsWith("tenant_ai_credentials")) return "20261105000000_tenant_ai_credentials.sql";
   if (path.startsWith("rpc/tenant_set_chat_ai") || path.startsWith("rpc/tenant_prepare_ai_reply") ||
       code === "42703" || code === "PGRST204") return "20261105010000_tenant_chat_ai.sql";
@@ -33,7 +33,7 @@ export async function tenantDb<T>(path: string, method = "GET", body?: unknown):
     // Keep database details and values private. Only recognized schema errors
     // become actionable setup errors. Auth, network and write failures stay errors.
     if (["PGRST202", "PGRST204", "PGRST205", "42703", "42P01", "42883"].includes(failure.code || "")) {
-      throw new TenantSchemaError(schemaMigration(path, failure.code!));
+      throw new TenantSchemaError(schemaMigration(path, failure.code!), failure.code);
     }
     throw new Error("Multi-user storage unavailable. Check the migration and connection.");
   }
@@ -61,4 +61,9 @@ export async function tenantAiHistory(job: TenantJob): Promise<TenantMessage[]> 
 }
 export async function tenantFinish(job: TenantJob, status: string): Promise<void> {
   await tenantDb("tenant_jobs?owner_id=" + eq(job.owner_id) + "&update_id=" + eq(job.update_id) + "&status=in.(processing,sending)", "PATCH", { status });
+}
+
+/** Check the draft schema without accessing any stored messages. */
+export function requireTenantDraftStorage(): Promise<unknown> {
+  return tenantDb("tenant_messages?select=ai_draft&limit=0");
 }

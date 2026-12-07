@@ -254,6 +254,11 @@ export function useTenantInbox(auth: string, active: boolean) {
           `/messages?${threadQuery(conversation)}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
         );
         if (!scope.alive || seq !== scope.historySeq) return;
+        if (background && scope.olderLoaded && page.hasMore && page.messages.length) {
+          const first = page.messages[0].id;
+          setMessages(old => [...old.filter(message => message.id < first), ...page.messages]);
+          return;
+        }
         setMessages((old) =>
           before
             ? [
@@ -320,7 +325,7 @@ export function useTenantInbox(auth: string, active: boolean) {
       )
         return;
       if (!scope.paged && !scope.listPending) void loadList(0, true);
-      if (scope.selected && !scope.olderLoaded && !scope.historyPending)
+      if (scope.selected && !scope.historyPending)
         void loadThread(scope.selected, undefined, true);
     };
     const timer = window.setInterval(sync, 15000);

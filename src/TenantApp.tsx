@@ -5,6 +5,7 @@ import TenantInbox from "./TenantInbox";
 import { useTenantInbox, type TenantConversation } from "./useTenantInbox";
 
 type Profile = {
+  draftStorageReady?: boolean;
   account: {
     owner_id: string;
     enabled: boolean;
@@ -320,16 +321,18 @@ export default function TenantApp() {
           <span
             className={
               "tenant-badge " +
-              (!statusError && profile?.account.enabled ? "active" : "")
+              (!statusError && profile?.draftStorageReady !== false && profile?.account.enabled ? "active" : "")
             }
           >
             {statusError
               ? "Status unavailable"
               : !profile
                 ? "Sign-in required"
-                : profile.account.enabled
-                  ? "AI drafts on"
-                  : "Paused"}
+                : profile.draftStorageReady === false
+                  ? "Drafts unavailable"
+                  : profile.account.enabled
+                    ? "AI drafts on"
+                    : "Paused"}
           </span>
         </header>
         <div className="tenant-content">
@@ -341,6 +344,11 @@ export default function TenantApp() {
           {statusError && (
             <div className="tenant-notice" role="alert">
               AI draft status could not be refreshed. {statusError}
+            </div>
+          )}
+          {profile?.draftStorageReady === false && (
+            <div className="tenant-notice" role="alert">
+              AI draft storage is unavailable. Your administrator can check the Supabase setup. Stored conversations and manual replies are still available.
             </div>
           )}
           {!profile ? (
@@ -363,7 +371,7 @@ export default function TenantApp() {
                   consentGranted={Boolean(profile.account.consent_at)}
                   activating={busy}
                   onEnableAi={enableChatAi}
-                  statusUnavailable={Boolean(statusError)}
+                  statusUnavailable={Boolean(statusError) || profile.draftStorageReady === false}
                   manualInboxEnabled={profile.account.manual_inbox === true || Boolean(profile.account.consent_at)}
                   onEnableManualInbox={enableManualInbox}
                   onRefreshConnections={refreshConnections}

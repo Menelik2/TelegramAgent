@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { waitUntil } from "@vercel/functions";
 import { processTenantJob } from "./tenant-agent.js";
-import { tenantDb, type TenantJob } from "./tenant-store.js";
+import { tenantDb, requireTenantDraftStorage, type TenantJob } from "./tenant-store.js";
 import { checkOperationDeadline, operationSignal, withOperationDeadline } from "./operation-deadline.js";
 import { tenantWorkerMode } from "./tenant-worker-config.js";
 
@@ -26,6 +26,7 @@ export async function runTenantBatch(): Promise<number> {
 export async function runTenantQueue(deadlineAt = Date.now() + 240_000): Promise<void> {
   if (deadlineAt <= Date.now()) return;
   await withOperationDeadline(deadlineAt - Date.now(), async () => {
+    await requireTenantDraftStorage();
     await tenantDb("rpc/tenant_retention", "POST", {});
     // Jobs become eligible 10 seconds after insertion. Never bypass that SQL guard.
     await delay(11_000, undefined, { signal: operationSignal(15_000) });

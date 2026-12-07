@@ -444,6 +444,24 @@ describe("automatic webhook worker",()=>{
   const incoming=(id=601,owner=1)=>({update_id:id,business_message:{business_connection_id:"c"+owner,chat:{type:"private",id:42},from:{id:42},message_id:id,text:"A private incoming message"}});
   const webhook=(body:unknown,secret="webhook-secret")=>nativeFetch(base+"/api/telegram/webhook",{method:"POST",headers:{"content-type":"application/json","x-telegram-bot-api-secret-token":secret},body:JSON.stringify(body)});
   const finish=()=>Promise.all(vi.mocked(waitUntil).mock.calls.map(call=>call[0]));
+  it("keeps ingesting when the contact-label migration is missing", async () => {
+    await connect(1);
+    missingResource = "tenant_ingest_with_contact";
+    expect(await tenantWebhook(incoming())).toBe(true);
+    expect((await (await request("/inbox")).json()).conversations[0]).toMatchObject({
+      chat_id: "42", last_message: "A private incoming message"
+    });
+  });
+  it("reports unavailable draft storage and leaves pending work intact", async () => {
+    await connect(1);
+    await ingest(1, "601");
+    missingResource = "tenant_messages";
+    expect((await (await request("/me")).json()).draftStorageReady).toBe(false);
+    expect((await request("/automation", 1, "PUT", { enabled: true })).status).toBe(503);
+    const response = await nativeFetch(base + "/api/tenant-worker", { headers: { authorization: "Bearer " + "x".repeat(40) } });
+    expect(response.status).toBe(503);
+    expect((await db.query("select status from tenant_jobs where update_id='601'")).rows).toEqual([{ status: "pending" }]);
+  });
   it("shows a Telegram username only in the inbox of the owning account", async () => {
     await connect(1);
     await connect(2);

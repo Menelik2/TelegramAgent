@@ -417,6 +417,22 @@ describe("user inbox workspace", () => {
     expect(screen.queryByText("First message")).toBeNull();
     expect(screen.getByText("Second message")).toBeTruthy();
   });
+  it("refreshes an AI draft while keeping previously loaded messages", async () => {
+    const intervals = vi.spyOn(window, "setInterval");
+    conversations[0].ai_allowed = true;
+    history["42"] = [message(1, "Older copy"), message(2, "Recent copy"), message(3, "First message")];
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+    await screen.findByText("Older copy");
+
+    history["42"][2].ai_draft = "New dashboard draft";
+    const sync = intervals.mock.calls.find(([, interval]) => interval === 15000)?.[0];
+    expect(typeof sync).toBe("function");
+    if (typeof sync === "function") await act(async () => sync());
+    expect(await screen.findByText("New dashboard draft")).toBeTruthy();
+    expect(screen.getByText("Older copy")).toBeTruthy();
+  });
+
   it("loads older messages and searches chats that are outside the first page", async () => {
     history["42"] = [
       message(1, "Oldest message"),

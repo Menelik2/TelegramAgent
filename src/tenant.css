@@ -1073,3 +1073,13 @@
   border-radius: 10px;
 }
 .tenant-ai-suggestion p { margin: 6px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .tenant-page-heading { flex-wrap: wrap; }
+  .tenant-actions button.tenant-bulk-ai {
+    width: auto;
+    min-height: 36px;
+    height: auto;
+    padding-inline: 10px;
+  }
+}

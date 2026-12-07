@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("./tenant-agent.js",()=>({processTenantJob:vi.fn(async()=>undefined)}));
-vi.mock("./tenant-store.js",()=>({tenantDb:vi.fn()}));
+vi.mock("./tenant-store.js",()=>({tenantDb:vi.fn(),requireTenantDraftStorage:vi.fn(async()=>undefined)}));
 vi.mock("node:timers/promises",()=>({setTimeout:vi.fn(async()=>undefined)}));
 vi.mock("@vercel/functions",()=>({waitUntil:vi.fn()}));
 import { processTenantJob } from "./tenant-agent.js";

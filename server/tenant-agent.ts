@@ -4,7 +4,7 @@ import { tenantWorkerMode } from "./tenant-worker-config.js";
 import { generateReply, isAiConfigured } from "./ai.js";
 import { decideReply, safeText } from "./policy.js";
 import { tenantDashboardUrl } from "./tenant-dashboard.js";
-import { tenantAccount, tenantDailyReplyLimit, tenantDb, tenantFinish, tenantAiHistory, eq, type TenantAccount, type TenantConnection, type TenantJob, type TenantMessage } from "./tenant-store.js";
+import { tenantAccount, tenantDailyReplyLimit, tenantDb, tenantFinish, tenantAiHistory, requireTenantDraftStorage, TenantSchemaError, eq, type TenantAccount, type TenantConnection, type TenantJob, type TenantMessage } from "./tenant-store.js";
 
 export const multiUserEnabled = () => process.env.MULTI_USER_ENABLED === "true";
 type BusinessConnection = { id: string; user: { id: number }; is_enabled: boolean; rights?: { can_reply?: boolean } };
@@ -46,6 +46,7 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   if (input.language !== undefined) patch.language = input.language;
   if (input.enabled === true) {
     if (!current.consent_at && input.consent !== true) throw new TenantActivationError(400, "consent_required", "Agree to AI processing before enabling AI drafts.");
+    await requireTenantDraftStorage();
     const connections = await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner));
     if (!connections.length) throw new TenantActivationError(409, "connection_required", "Connect this bot in Telegram’s Business/Secretary settings, select your chats and allow replies. Then try enabling again.");
     if (!isAiConfigured() && !(await tenantCredentialStatus(owner)).configured) throw new TenantActivationError(503, "ai_not_configured", "Add your own Gemini API key in your dashboard, or ask the operator to configure the shared AI provider.");
@@ -175,10 +176,19 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
   const sender = String(message.from?.id) === String(message.chat.id) ? message.from : undefined;
   const username = safeText(message.chat.username || sender?.username, 32);
   const displayName = safeText([message.chat.first_name || sender?.first_name, message.chat.last_name || sender?.last_name].filter(Boolean).join(" "), 128);
-  await tenantDb("rpc/tenant_ingest_with_contact", "POST", {
+  const payload = {
     p_update: String(update.update_id), p_connection: connection.id, p_chat: String(message.chat.id),
-    p_text: text, p_telegram: message.message_id, p_contact_label: username ? "@" + username : displayName
-  });
+    p_text: text, p_telegram: message.message_id
+  };
+  try {
+    await tenantDb("rpc/tenant_ingest_with_contact", "POST", {
+      ...payload, p_contact_label: username ? "@" + username : displayName
+    });
+  } catch (error) {
+    // Older databases can still store and queue messages without contact labels.
+    if (!(error instanceof TenantSchemaError) || !["PGRST202", "42883"].includes(error.databaseCode || "")) throw error;
+    await tenantDb("rpc/tenant_ingest", "POST", payload);
+  }
   const pending = await tenantDb<Array<{ update_id: string }>>(`tenant_jobs?select=update_id&update_id=${eq(String(update.update_id))}&status=eq.pending&limit=1`);
   return pending.length > 0;
 }

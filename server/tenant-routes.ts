@@ -4,7 +4,7 @@ import { Router, type Request, type Response } from "express";
 import { timingSafeEqual } from "node:crypto";
 import { telegramAccount } from "./tenant-auth.js";
 import { multiUserEnabled, saveTenantSettings, TenantActivationError, telegramCall, verifyTenantConnection } from "./tenant-agent.js";
-import { tenantAccount, tenantBudget, tenantDb, TenantSchemaError, eq, type TenantJob, type TenantMessage } from "./tenant-store.js";
+import { tenantAccount, tenantBudget, tenantDb, requireTenantDraftStorage, TenantSchemaError, eq, type TenantJob, type TenantMessage } from "./tenant-store.js";
 import { safeText } from "./policy.js";
 import { tenantCredentialStatus, saveTenantCredential, deleteTenantCredential } from "./tenant-credentials.js";
 
@@ -28,14 +28,15 @@ const route = (handler: (req: Request, res: Response) => Promise<unknown>) => (r
 tenantRouter.get("/me", route(async (_req, res) => {
   const id = owner(res);
   // A verified Mini App launch may precede /start. Registration grants no consent or access.
-  const [account, connections, usage, recent, blocked] = await Promise.all([
+  const [account, connections, usage, recent, blocked, draftStorageReady] = await Promise.all([
     tenantAccount(id, true), tenantDb(`tenant_connections?owner_id=${eq(id)}`),
     tenantDb(`tenant_daily_usage?owner_id=${eq(id)}&order=day.desc&limit=1`),
     tenantDb<TenantJob[]>(`tenant_jobs?select=update_id,status,chat_id,created_at&owner_id=${eq(id)}&order=created_at.desc&limit=20`),
-    tenantDb<TenantJob[]>(`tenant_jobs?select=update_id,status,chat_id,created_at&owner_id=${eq(id)}&status=eq.uncertain&order=created_at.asc&limit=1000`)
+    tenantDb<TenantJob[]>(`tenant_jobs?select=update_id,status,chat_id,created_at&owner_id=${eq(id)}&status=eq.uncertain&order=created_at.asc&limit=1000`),
+    requireTenantDraftStorage().then(() => true, () => false)
   ]);
   const jobs = [...new Map([...blocked, ...recent].map(job => [job.update_id, job])).values()];
-  return res.json({ account, connections, usage, jobs });
+  return res.json({ account, connections, usage, jobs, draftStorageReady });
 }));
 // Refresh stored connection rights from Telegram on demand. Never grant rights
 // based on the browser: verifyTenantConnection checks Telegram's live owner.
@@ -224,6 +225,7 @@ export async function tenantWorker(req: Request, res: Response) {
   if (!multiUserEnabled() || expected.length < 32 || a.length !== b.length || !timingSafeEqual(a,b)) return res.status(401).json({error:"Unauthorized worker."});
   try {
     const processed = await withOperationDeadline(240_000, async () => {
+      await requireTenantDraftStorage();
       await tenantDb("rpc/tenant_retention", "POST", {});
       return runTenantBatch();
     });

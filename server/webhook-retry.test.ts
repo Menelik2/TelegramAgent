@@ -11,6 +11,7 @@ let store: typeof import("./store.js");
 let claimed = new Set<string>();
 let messages: Array<Record<string, unknown>> = [];
 let failPreferences = false, failContacts = false, claimStatus = 200, failMessage = false;
+let memoryEnabled = false;
 let sends = 0, enabled = false, allowed = false, uncertain = false, rejected = false;
 const incoming = { update_id: 71001, message: { message_id: 88, chat: { type: "private", id: 42 }, from: { id: 42 }, text: "Hello" } };
 const webhook = (secret = "test-secret") => nativeFetch(base + "/api/telegram/webhook", {
@@ -41,8 +42,9 @@ beforeAll(async () => {
       claimed.add(id); return json([]);
     }
     if (table === "agent_owner_settings") return json([{ owner_user_ids: ["1"] }]);
-    if (table === "agent_contacts") return failContacts ? json({}, 503) : json([{ sender_id: "42", enabled: allowed }]);
-    if (table === "agent_preferences") return failPreferences ? json({}, 503) : json([{ automation_enabled: enabled, memory_enabled: false }]);
+    if (table === "agent_contacts") return failContacts ? json({}, 503) : json([{ sender_id: "42", enabled: allowed, note: "Prefers morning calls" }]);
+    if (table === "agent_preferences") return failPreferences ? json({}, 503) : json([{ automation_enabled: enabled, memory_enabled: memoryEnabled }]);
+    if (table === "agent_memories") return json([]);
     if (table === "agent_events") return json([]);
     if (table === "agent_messages") {
       if (failMessage) return json({}, 503);
@@ -61,12 +63,21 @@ beforeAll(async () => {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-beforeEach(() => { claimed = new Set(); messages = []; failPreferences = failContacts = failMessage = false; claimStatus = 200; sends = 0; enabled = allowed = uncertain = rejected = false; vi.mocked(generateReply).mockReset().mockResolvedValue("Hello back"); });
+beforeEach(() => { claimed = new Set(); messages = []; failPreferences = failContacts = failMessage = false; claimStatus = 200; sends = 0; enabled = allowed = uncertain = rejected = memoryEnabled = false; vi.mocked(generateReply).mockReset().mockResolvedValue("Hello back"); });
 afterAll(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()));
   vi.unstubAllGlobals(); vi.unstubAllEnvs();
 });
 describe("legacy webhook retry recovery", () => {
+  it.each([false, true])("handles a first message with saved memories set to %s", async useMemory => {
+    enabled = allowed = true;
+    memoryEnabled = useMemory;
+    expect(await (await webhook()).json()).toMatchObject({ sent: true });
+    const input = vi.mocked(generateReply).mock.calls[0][0];
+    expect(input.incomingText).toBe("Hello");
+    expect(input.recentContext).toContain("No earlier conversation history is available");
+    expect(input.recentContext?.includes("Prefers morning calls")).toBe(useMemory);
+  });
   it("recovers from an outage after saving the incoming copy, without a duplicate-insert 503 loop", async () => {
     failPreferences = true;
     expect((await webhook()).status).toBe(503);

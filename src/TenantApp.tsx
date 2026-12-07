@@ -31,6 +31,7 @@ export default function TenantApp() {
     [consent, setConsent] = useState(false);
   const [page, setPage] = useState<"inbox" | "settings" | "activity">("inbox");
   const inbox = useTenantInbox(profile ? auth : "", page === "inbox");
+  const [confirmAdminAccess, setConfirmAdminAccess] = useState(false);
   const [statusError, setStatusError] = useState("");
   const [ownKey, setOwnKey] = useState(""),
     [keyConfigured, setKeyConfigured] = useState(false),
@@ -163,6 +164,16 @@ export default function TenantApp() {
       setBusy(false);
     }
   };
+  const saveAdminAccess = (enabled: boolean) => act(async () => {
+    const result = await api("/admin-inbox-access", "PUT", enabled ? { enabled, confirmed: true } : { enabled });
+    ++profileRequest.current;
+    setProfile(current => current ? {
+      ...current,
+      account: { ...current.account, admin_inbox_access: result.enabled },
+    } : current);
+    setConfirmAdminAccess(false);
+    setNotice(result.enabled ? "Administrator support inbox access enabled." : "Administrator support inbox access revoked.");
+  });
   const enableManualInbox = async () => {
     await act(async () => {
       // Prevent a previously started profile poll from restoring the old opt-in.
@@ -542,34 +553,24 @@ export default function TenantApp() {
                         type="checkbox"
                         checked={profile.account.admin_inbox_access === true}
                         disabled={busy}
-                        onChange={(e) =>
-                          void act(async () => {
-                            const result = await api(
-                              "/admin-inbox-access",
-                              "PUT",
-                              { enabled: e.target.checked },
-                            );
-                            setProfile((current) =>
-                              current
-                                ? {
-                                    ...current,
-                                    account: {
-                                      ...current.account,
-                                      admin_inbox_access: result.enabled,
-                                    },
-                                  }
-                                : current,
-                            );
-                            setNotice(
-                              result.enabled
-                                ? "Administrator support inbox access enabled."
-                                : "Administrator support inbox access revoked.",
-                            );
-                          })
-                        }
+                        onChange={(e) => {
+                          if (e.currentTarget.checked) setConfirmAdminAccess(true);
+                          else void saveAdminAccess(false);
+                        }}
                       />{" "}
                       Allow administrator to view my stored inbox copies
                     </label>
+                    {confirmAdminAccess && (
+                      <div role="group" aria-label="Confirm administrator access">
+                        <p>Allow the administrator to read your stored inbox copies for support?</p>
+                        <button type="button" disabled={busy} onClick={() => void saveAdminAccess(true)}>
+                          Allow access
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => setConfirmAdminAccess(false)}>
+                          Cancel
+                        </button>
+                      </div>
+                    )}
                     <hr />
                     <h3>Your Gemini API key</h3>
                     <p>

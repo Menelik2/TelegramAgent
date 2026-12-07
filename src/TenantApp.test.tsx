@@ -5,7 +5,7 @@ import TenantApp from "./TenantApp";
 import type { TenantConversation } from "./useTenantInbox";
 let chats: TenantConversation[] = [], modeFailure=false, replyPermission=false, storedReplyPermission=true;
 
-type Account={owner_id:string;enabled:boolean;consent_at:string|null;tone:string;language:string;manual_inbox?:boolean};
+type Account={owner_id:string;enabled:boolean;consent_at:string|null;tone:string;language:string;manual_inbox?:boolean;admin_inbox_access?:boolean};
 let account:Account, writes:{path:string;body:Record<string,unknown>}[], failure:string, inboxFailure:boolean, profileFailure:boolean;
 let hold:Promise<void>|undefined;
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json"}});
@@ -26,6 +26,10 @@ beforeEach(()=>{
     });
     if(path==="/api/user/manual-inbox"){
       const body=JSON.parse(String(init.body));writes.push({path,body});account.manual_inbox=body.enabled;return json({enabled:account.manual_inbox});
+    }
+    if(path==="/api/user/admin-inbox-access"){
+      const body=JSON.parse(String(init.body));writes.push({path,body});
+      account.admin_inbox_access=body.enabled;return json({enabled:account.admin_inbox_access});
     }
     if(path==="/api/user/ai-key")return json({configured:false});
     if(path==="/api/user/inbox")return inboxFailure?json({error:"Inbox unavailable"},503):json({conversations:chats});
@@ -65,6 +69,24 @@ describe("Workspace Inbox onboarding",()=>{
 });
 
 describe("private user automatic reply controls",()=>{
+  it("requires confirmation before granting administrator access and revokes it immediately", async () => {
+    await open();
+    const access = screen.getByRole<HTMLInputElement>("checkbox", { name: "Allow administrator to view my stored inbox copies" });
+    expect(access.checked).toBe(false);
+    fireEvent.click(access);
+    expect(access.checked).toBe(false);
+    expect(writes).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(writes).toEqual([]);
+
+    fireEvent.click(access);
+    fireEvent.click(screen.getByRole("button", { name: "Allow access" }));
+    await waitFor(() => expect(access.checked).toBe(true));
+    expect(writes).toEqual([{ path: "/api/user/admin-inbox-access", body: { enabled: true, confirmed: true } }]);
+    fireEvent.click(access);
+    await waitFor(() => expect(access.checked).toBe(false));
+    expect(writes[1]).toEqual({ path: "/api/user/admin-inbox-access", body: { enabled: false } });
+  });
   it("can start the manual inbox without enabling AI or agreeing to AI processing",async()=>{
     await open();fireEvent.click(screen.getByRole("checkbox",{name:"Save incoming messages for manual replies"}));
     await screen.findByText("Manual inbox enabled for new messages.");

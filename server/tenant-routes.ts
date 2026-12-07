@@ -59,6 +59,7 @@ tenantRouter.post("/connections/refresh", route(async (_req, res) => {
 // Explicit, independent permission for operator support access to stored inbox copies.
 tenantRouter.put("/admin-inbox-access", route(async (req, res) => {
   if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "Choose whether to allow support inbox access." });
+  if (req.body.enabled && req.body.confirmed !== true) return res.status(400).json({ error: "Confirm that the administrator may read your stored inbox copies." });
   const id = owner(res);
   const rows = await tenantDb<Array<{admin_inbox_access:boolean}>>(`tenant_accounts?owner_id=${eq(id)}`, "PATCH", { admin_inbox_access: req.body.enabled });
   if (!rows[0]) return res.status(404).json({ error: "Account not found." });

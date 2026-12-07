@@ -45,7 +45,7 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   if (input.tone !== undefined) patch.tone = input.tone;
   if (input.language !== undefined) patch.language = input.language;
   if (input.enabled === true) {
-    if (!current.consent_at && input.consent !== true) throw new TenantActivationError(400, "consent_required", "Agree to AI processing before enabling automatic replies.");
+    if (!current.consent_at && input.consent !== true) throw new TenantActivationError(400, "consent_required", "Agree to AI processing before enabling AI drafts.");
     const connections = await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner));
     if (!connections.length) throw new TenantActivationError(409, "connection_required", "Connect this bot in Telegram’s Business/Secretary settings, select your chats and allow replies. Then try enabling again.");
     if (!isAiConfigured() && !(await tenantCredentialStatus(owner)).configured) throw new TenantActivationError(503, "ai_not_configured", "Add your own Gemini API key in your dashboard, or ask the operator to configure the shared AI provider.");
@@ -77,7 +77,7 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   let warning: string | undefined;
   if (input.enabled === false) {
     try { await tenantDb(`tenant_jobs?owner_id=${eq(owner)}&status=in.(pending,processing)`, "PATCH", { status: "cancelled" }); }
-    catch { warning = "Automatic replies are paused, but queued-job cancellation could not be confirmed. Retry Pause before enabling again. A send already in progress may finish."; }
+    catch { warning = "AI drafting is paused, but queued-job cancellation could not be confirmed. Retry Pause before enabling again."; }
   }
   return { account: accounts[0], warning };
 }
@@ -90,21 +90,21 @@ export async function tenantControls(owner: string, text: string): Promise<void>
     await tenantDb("rpc/tenant_register", "POST", { p_owner: owner });
   }
   const command = text.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
-  let response = "Your private AI agent\n\n1. Connect this bot to your account using Telegram’s connected Business/Secretary bot settings. Choose the chats it may access and allow replies. Open /dashboard to set up a manual inbox.\n2. Send /enable to consent to AI processing and enable automation, then choose Allow AI in each conversation. Approved incoming message text is sent to the configured AI provider and stored for up to 7 days while the worker runs, or until you clear it sooner.\n\n/pause — stop automatic replies\n/status — connection status\n/dashboard — private web dashboard\n/clearhistory — clear your stored copies\n\nStarting this bot alone does not give it access to your inbox.";
+  let response = "Your private AI agent\n\n1. Connect this bot to your account using Telegram’s connected Business/Secretary bot settings. Choose the chats it may access and allow replies. Open /dashboard to set up a manual inbox.\n2. Send /enable to consent to AI processing and enable AI drafts, then choose Allow AI in each conversation. Approved incoming message text is sent to the configured AI provider and stored for up to 7 days while the worker runs, or until you clear it sooner.\n\n/pause — pause AI drafting\n/status — connection status\n/dashboard — private web dashboard\n/clearhistory — clear your stored copies\n\nStarting this bot alone does not give it access to your inbox.";
   if (command === "/enable") {
     try {
       await saveTenantSettings(owner, { enabled: true, consent: true });
-      response = "Automatic replies enabled. Open /dashboard and choose Allow AI for each chat you want the agent to answer. /pause stops automatic replies. /dashboard shows your settings and reply jobs. Other chats use manual replies.";
-    } catch (error) { response = error instanceof TenantActivationError ? error.message : "Could not confirm automatic reply settings were saved. Use /status to check, then retry /enable. If this continues, contact the operator."; }
+      response = "AI drafts enabled. Open /dashboard and choose Allow AI for each chat you want the agent to draft replies for. /pause stops AI drafting. /dashboard shows your settings and reply jobs. Review and send drafts from your dashboard.";
+    } catch (error) { response = error instanceof TenantActivationError ? error.message : "Could not confirm AI draft settings were saved. Use /status to check, then retry /enable. If this continues, contact the operator."; }
   } else if (command === "/pause") {
     try {
       const result = await saveTenantSettings(owner, { enabled: false });
-      response = result.warning || "Automatic replies paused. A Telegram send already in progress may still finish.";
-    } catch { response = "Could not confirm automatic replies were paused. Retry /pause or disconnect the bot in Telegram to revoke its access."; }
+      response = result.warning || "AI drafting paused.";
+    } catch { response = "Could not confirm AI drafting was paused. Retry /pause or disconnect the bot in Telegram to revoke its access."; }
   } else if (command === "/status") {
     const account = await tenantAccount(owner);
     const connections = await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner));
-    response = `Auto-reply: ${account.enabled ? "on" : "off"}. Saved connections: ${connections.length}. Permissions are checked again before every reply. Use /dashboard to review your inbox.`;
+    response = `AI drafts: ${account.enabled ? "on" : "off"}. Saved connections: ${connections.length}. Permissions are checked again before every reply. Use /dashboard to review your inbox.`;
   } else if (command === "/clearhistory") {
     if (text.trim().toLowerCase() === "/clearhistory confirm") {
       const count = await tenantDb<number>("rpc/tenant_clear_history", "POST", { p_owner: owner });
@@ -114,14 +114,14 @@ export async function tenantControls(owner: string, text: string): Promise<void>
   const account = await tenantAccount(owner);
   const dashboardUrl = tenantDashboardUrl();
   if (command === "/dashboard") {
-    response = `Your private dashboard\n\nAuto-reply: ${account.enabled ? "on" : "paused"}.\nUse the buttons below to control automatic replies for your selected Telegram chats.`;
+    response = `Your private dashboard\n\nAI drafts: ${account.enabled ? "on" : "paused"}.\nUse the buttons below to control AI drafting for your selected Telegram chats.`;
     if (!account.consent_at) response += "\n\nEnable AI (consent) agrees to send selected incoming message text to the configured AI provider and store copies for up to 7 days while the worker runs, or until you clear them sooner. Connect the bot and allow replies in Telegram first.";
     response += dashboardUrl
       ? "\n\nOpen my dashboard shows your private inbox, preferences and reply jobs. Telegram signs you in automatically."
       : "\n\nThe web dashboard URL is not configured. You can still use these Telegram controls. Ask the operator to configure the HTTPS dashboard address.";
   }
   const controls: Array<Array<Record<string, unknown>>> = [
-    [account.enabled ? { text: "Pause automatic replies", callback_data: "tenant:pause" } : { text: "Enable AI (consent)", callback_data: "tenant:enable" }],
+    [account.enabled ? { text: "Pause AI drafting", callback_data: "tenant:pause" } : { text: "Enable AI (consent)", callback_data: "tenant:enable" }],
     [{ text: "Status", callback_data: "tenant:status" }, { text: "Clear copies…", callback_data: "tenant:clearhistory" }]
   ];
   if (dashboardUrl) controls.unshift([{ text: "Open my dashboard", web_app: { url: dashboardUrl } }]);
@@ -178,7 +178,6 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
 }
 
 export async function processTenantJob(job: TenantJob): Promise<void> {
-  let sending = false;
   try {
     const account = await tenantAccount(job.owner_id);
     const messages = job.message_id ? await tenantDb<TenantMessage[]>(`tenant_messages?owner_id=${eq(job.owner_id)}&connection_id=${eq(job.connection_id)}&chat_id=${eq(job.chat_id)}&ai_context=eq.true&id=eq.${job.message_id}`) : [];
@@ -201,16 +200,12 @@ export async function processTenantJob(job: TenantJob): Promise<void> {
     }
     const reply = await generateReply({ incomingText: message.body, tone: account.tone, language: account.language, replyLength: "natural conversation", recentContext: history.reverse().map(m => `${m.direction === "incoming" ? "Contact" : "Agent"}: ${m.body}`).join("\n").slice(-16000) }, credential ? { provider: "gemini", model: credential.model, fallbackEnabled: false, apiKey: credential.apiKey } : undefined);
     if (reply === "[ESCALATE]") { await tenantFinish(job, "cancelled"); return; }
-    // Recheck after AI latency: pause, cleanup or revoked rights must stop queued sends.
+    // Store the draft only if the job is still active. The owner sends it from the dashboard.
     if (!(await tenantAccount(job.owner_id)).enabled || !(await verifyTenantConnection(job.owner_id, job.connection_id))) { await tenantFinish(job, "cancelled"); return; }
-    const claimed = await tenantDb<TenantJob[]>(`tenant_jobs?owner_id=${eq(job.owner_id)}&update_id=${eq(job.update_id)}&status=eq.processing&message_id=not.is.null`, "PATCH", { status: "sending" });
-    if (!claimed.length) return;
-    sending = true;
-    const result = await telegramCall<{ message_id: number }>("sendMessage", { business_connection_id: job.connection_id, chat_id: job.chat_id, text: reply });
-    await tenantFinish(job, "sent");
-    // Copy failure must never cause the delivered Telegram message to be resent.
-    try { await tenantDb("tenant_messages", "POST", { owner_id: job.owner_id, connection_id: job.connection_id, chat_id: job.chat_id, direction: "outgoing", ai_context: true, body: reply.slice(0,4096), telegram_id: result.message_id }); } catch { /* sent state is authoritative */ }
+    await tenantDb("rpc/tenant_save_reply_draft", "POST", {
+      p_owner: job.owner_id, p_update: job.update_id, p_draft: reply
+    });
   } catch {
-    await withoutOperationDeadline(() => tenantFinish(job, sending ? "uncertain" : "failed"));
+    await withoutOperationDeadline(() => tenantFinish(job, "failed"));
   }
 }

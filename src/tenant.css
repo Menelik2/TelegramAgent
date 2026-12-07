@@ -1065,3 +1065,11 @@
   font-size: 12px;
   margin: 8px 0;
 }
+
+.tenant-ai-suggestion {
+  padding: 12px;
+  margin-bottom: 12px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+}
+.tenant-ai-suggestion p { margin: 6px 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }

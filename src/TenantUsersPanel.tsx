@@ -271,7 +271,7 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
             </div>
             <div className="tenant-user-status">
               <span className={user.automationEnabled ? "permission-chip enabled" : "permission-chip"}>
-                {user.automationEnabled ? "Auto-reply on" : "Paused"}
+                {user.automationEnabled ? "AI drafts on" : "Paused"}
               </span>
               <span>
                 {user.readyConnections}/{user.connections} ready

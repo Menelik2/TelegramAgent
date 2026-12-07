@@ -25,6 +25,10 @@ Official references:
    pending and processing jobs without per-chat consent. It is safe to rerun this
    migration after an incomplete setup. Existing eligible jobs and saved chat choices
    are preserved on a rerun. A Telegram send already in progress may complete.
+   Apply [20261207000000_tenant_reply_drafts.sql](../supabase/migrations/20261207000000_tenant_reply_drafts.sql)
+   before deploying the draft-only worker. Eligible chats receive an AI draft in the
+   dashboard. The account owner can choose **Use draft**, edit it, and select
+   **Send reply** to deliver it to Telegram.
 2. In BotFather, enable Business/Secretary support and configure your Mini App
    for `https://YOUR_DOMAIN/dashboard`. Set `APP_BASE_URL` to your HTTPS domain.
    Existing `/my-agent` links remain supported. If `APP_BASE_URL` is absent, the

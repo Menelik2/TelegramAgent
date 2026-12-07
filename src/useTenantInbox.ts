@@ -12,6 +12,7 @@ export type TenantConversation = {
 export type InboxMessage = {
   id: number;
   body: string;
+  ai_draft?: string | null;
   direction: string;
   created_at: string;
 };

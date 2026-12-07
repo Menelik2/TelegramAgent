@@ -74,6 +74,10 @@ export default function TenantInbox({
   const key = selected ? conversationKey(selected) : "";
   const canReply = (connection: string) =>
     connections.some((c) => c.id === connection && c.enabled && c.can_reply);
+  const latestMessage = messages.at(-1);
+  const suggestedReply = selected?.ai_allowed && latestMessage?.direction === "incoming"
+    ? latestMessage.ai_draft
+    : null;
   const replyAllowed =
     selected && canReply(selected.connection_id);
   const visible = conversations.filter((c) => {
@@ -151,10 +155,10 @@ export default function TenantInbox({
         </span>
         <button className="tenant-link" onClick={onSettings}>
           {statusUnavailable
-            ? "Check auto-reply status"
+            ? "Check AI draft status"
             : enabled
-              ? "Auto-reply enabled · Settings"
-              : "Auto-reply paused · Settings"}
+              ? "AI drafts enabled · Settings"
+              : "AI drafts paused · Settings"}
         </button>
       </div>
       {inbox.notice && (
@@ -399,7 +403,7 @@ export default function TenantInbox({
                 >
                   <h3>Enable AI for chat {selected.chat_id}?</h3>
                   <p>
-                    This turns on account auto-reply and resumes your other
+                    This turns on AI drafting and resumes drafting in your other
                     AI-allowed chats. Telegram reply access is verified before
                     permission is granted. Replies start with new incoming messages.
                   </p>
@@ -559,6 +563,17 @@ export default function TenantInbox({
                       ? "Connection status could not be refreshed. Check Telegram permissions; sending still requires live authorization."
                       : "Reply permission is unavailable. Reconnect this bot or allow replies in Telegram’s Business settings."}
                   </p>
+                )}
+                {suggestedReply && (
+                  <div className="tenant-ai-suggestion">
+                    <strong>AI draft</strong>
+                    <p>{suggestedReply}</p>
+                    <button type="button" className="tenant-secondary"
+                      disabled={Boolean(draft.trim()) || clearing || sending}
+                      onClick={() => inbox.setDraft(suggestedReply)}>
+                      Use draft
+                    </button>
+                  </div>
                 )}
                 <label htmlFor="tenant-reply">Manual reply</label>
                 <textarea

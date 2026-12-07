@@ -27,7 +27,7 @@ const nativeFetch=globalThis.fetch;
 let db:PGlite, server:Server, base:string;
 let delayGate:Promise<void>|undefined;
 let missingResource="";
-let sent:Record<string,unknown>[]=[], revoked=false, readOnly=false, brokenStorage=false, uncertainSend=false;
+let sent:Record<string,unknown>[]=[], revoked=false, readOnly=false, brokenStorage=false;
 let brokenAccountWrites=false, brokenJobWrites=false, brokenConnectionWrites=false, brokenMessageWrites=false;
 const unavailableConnections=new Set<string>();
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json"}});
@@ -106,6 +106,7 @@ beforeAll(async()=>{
   await db.exec(await readFile("supabase/migrations/20261105000000_tenant_ai_credentials.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261105010000_tenant_chat_ai.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261113000000_read_only_business_inbox.sql","utf8"));
+  await db.exec(await readFile("supabase/migrations/20261207000000_tenant_reply_drafts.sql","utf8"));
   vi.stubGlobal("fetch",vi.fn(async(input:string|URL|Request,init:RequestInit={})=>{
     const url=new URL(String(input));
     if(url.hostname==="tenant-storage.test") {
@@ -121,7 +122,7 @@ beforeAll(async()=>{
     if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,rights:{can_reply:!revoked&&!readOnly}}});
     if(url.pathname.endsWith("answerCallbackQuery")) return json({ok:true,result:true});
     if(url.pathname.endsWith("sendMessage")){
-      sent.push(payload);if(uncertainSend)throw new Error("Network timeout");return json({ok:true,result:{message_id:101}});
+      sent.push(payload);return json({ok:true,result:{message_id:101}});
     }
     throw new Error("Unexpected Telegram method");
   }));
@@ -130,7 +131,8 @@ beforeAll(async()=>{
 beforeEach(async()=>{
   await db.exec("truncate tenant_accounts,tenant_connections,tenant_conversations,tenant_messages,tenant_jobs,tenant_daily_usage,tenant_control_updates cascade");
   missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
-  sent=[];revoked=readOnly=brokenStorage=uncertainSend=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
+  vi.stubEnv("TENANT_DAILY_REPLY_LIMIT", "100");
+  sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
   unavailableConnections.clear();vi.mocked(isAiConfigured).mockReturnValue(true);vi.stubEnv("CRON_SECRET","x".repeat(40));vi.stubEnv("APP_BASE_URL","https://app.test");vi.stubEnv("VERCEL_URL","");
   vi.mocked(generateReply).mockReset().mockResolvedValue("Test reply");
 });
@@ -210,13 +212,13 @@ describe("multi-user account boundary",()=>{
     await connect(1,false);await ingest(1,"1");expect((await db.query("select * from tenant_messages")).rows).toHaveLength(0);
     await connect(1);await ingest(1,"1");await ingest(1,"1");expect((await db.query("select * from tenant_messages")).rows).toHaveLength(1);
   });
-  it("uses only the tenant's settings and thread when generating and delivering",async()=>{
+  it("uses only the tenant's settings and thread when drafting",async()=>{
     await connect(1);await connect(2);await ingest(1,"1");await ingest(2,"2");
     const job=await claim();await processTenantJob(job);
     expect(generateReply).toHaveBeenCalledWith(expect.objectContaining({incomingText:"private-for-1",tone:"tone-1"}),undefined);
     expect(JSON.stringify(vi.mocked(generateReply).mock.calls)).not.toContain("private-for-2");
-    expect(sent[0]).toMatchObject({business_connection_id:"c1",chat_id:"42"});
-    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='1'")).rows[0].status).toBe("sent");
+    expect(sent).toEqual([]);
+    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='1'")).rows[0].status).toBe("drafted");
   });
   it("serializes jobs in one chat but lets another account proceed",async()=>{
     await connect(1);await connect(2);await ingest(1,"1");await ingest(1,"2");await ingest(2,"3");
@@ -233,13 +235,13 @@ describe("multi-user account boundary",()=>{
     vi.mocked(generateReply).mockImplementationOnce(async()=>{await tenantDb("rpc/tenant_clear_history","POST",{p_owner:"1"});return "no";});
     await processTenantJob(job);expect(sent).toEqual([]);expect((await db.query("select * from tenant_conversations")).rows).toHaveLength(1);
   });
-  it("never automatically resends an uncertain delivery or stale worker claim",async()=>{
-    await connect(1);await ingest(1,"1");const job=await claim();uncertainSend=true;await processTenantJob(job);expect(sent).toHaveLength(1);
-    await ingest(1,"2");expect(await claim()).toBeUndefined();
-    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='1'")).rows[0].status).toBe("uncertain");
-    await request("/jobs/1/cancel",1,"POST");const next=await claim();expect(next.update_id).toBe("2");
-    await db.exec("update tenant_jobs set locked_at=now()-interval '10 minutes' where update_id='2'");expect(await claim()).toBeUndefined();
-    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='2'")).rows[0].status).toBe("uncertain");
+  it("does not save a draft from a stale worker claim",async()=>{
+    await connect(1);await ingest(1,"1");const job=await claim();
+    await db.exec("update tenant_jobs set locked_at=now()-interval '10 minutes' where update_id='1'");
+    expect(await claim()).toBeUndefined();
+    await processTenantJob(job);
+    expect(sent).toEqual([]);
+    expect((await db.query("select ai_draft from tenant_messages")).rows).toEqual([{ai_draft:null}]);
   });
   it("enforces an atomic daily budget for each account",async()=>{
     await connect(1);await connect(2);
@@ -287,7 +289,8 @@ describe("multi-user account boundary",()=>{
   it("runs the authenticated worker and removes expired copies without forgetting destinations",async()=>{
     await connect(1);await ingest(1,"1");
     const response=await nativeFetch(base+"/api/tenant-worker",{headers:{authorization:"Bearer "+"x".repeat(40)}});
-    expect(response.status).toBe(200);expect(sent).toHaveLength(1);
+    expect(response.status).toBe(200);expect(sent).toEqual([]);
+    expect((await db.query("select ai_draft from tenant_messages")).rows).toEqual([{ai_draft:"Test reply"}]);
     await db.exec("update tenant_messages set created_at=now()-interval '8 days'");
     await tenantDb("rpc/tenant_retention","POST",{});
     expect((await db.query("select * from tenant_messages")).rows).toHaveLength(0);
@@ -383,7 +386,7 @@ describe("automatic reply activation",()=>{
     expect((await(await request("/me")).json()).account.enabled).toBe(false);
     vi.mocked(isAiConfigured).mockReturnValue(true);
     await tenantWebhook({update_id:201,callback_query:{id:"enable",from:{id:1},message:{chat:{type:"private",id:1}},data:"tenant:enable"}});
-    expect(String(sent[1].text)).toContain("Automatic replies enabled");
+    expect(String(sent[1].text)).toContain("AI drafts enabled");
     expect((await(await request("/me")).json()).account.enabled).toBe(true);
   });
   it("processes a new selected message after activation through the worker",async()=>{
@@ -394,7 +397,11 @@ describe("automatic reply activation",()=>{
     await db.exec("update tenant_jobs set available_at=now()-interval '1 second'");
     const response=await nativeFetch(base+"/api/tenant-worker",{headers:{authorization:"Bearer "+"x".repeat(40)}});
     expect(response.status).toBe(200);expect((await response.json()).processed).toBe(1);
-    expect(sent).toHaveLength(1);expect(sent[0]).toMatchObject({business_connection_id:"c1",chat_id:"42",text:"Test reply"});
+    expect(sent).toEqual([]);
+    const history = await (await request("/messages?connection=c1&chat=42")).json();
+    expect(history.messages[0]).toMatchObject({ direction: "incoming", ai_draft: "Test reply" });
+    expect((await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"Edited draft"})).status).toBe(200);
+    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c1",chat_id:"42",text:"Edited draft"})]);
   });
 });
 
@@ -412,9 +419,9 @@ describe("private /dashboard flow",()=>{
   it("shows saved status and a signed-in Mini App button from /dashboard",async()=>{
     await connect(1);
     await tenantWebhook({update_id:500,message:{chat:{type:"private",id:1},from:{id:1},text:"/dashboard@TestBot"}});
-    expect(sent[0]).toMatchObject({chat_id:"1",text:expect.stringContaining("Auto-reply: on"),reply_markup:{inline_keyboard:expect.arrayContaining([
+    expect(sent[0]).toMatchObject({chat_id:"1",text:expect.stringContaining("AI drafts: on"),reply_markup:{inline_keyboard:expect.arrayContaining([
       [{text:"Open my dashboard",web_app:{url:"https://app.test/dashboard"}}],
-      [{text:"Pause automatic replies",callback_data:"tenant:pause"}]
+      [{text:"Pause AI drafting",callback_data:"tenant:pause"}]
     ])}});
     expect(JSON.stringify(sent[0])).not.toContain('tenant:enable');
   });
@@ -427,7 +434,7 @@ describe("private /dashboard flow",()=>{
     expect(JSON.stringify(sent[0])).toContain('tenant:enable');
     await tenantWebhook({update_id:501,callback_query:{id:"enable-from-dashboard",from:{id:1},message:{chat:{type:"private",id:1}},data:"tenant:enable"}});
     await tenantControls("1","/dashboard");
-    expect(sent[2].text).toContain("Auto-reply: on");
+    expect(sent[2].text).toContain("AI drafts: on");
   });
 });
 
@@ -436,16 +443,20 @@ describe("automatic webhook worker",()=>{
   const incoming=(id=601,owner=1)=>({update_id:id,business_message:{business_connection_id:"c"+owner,chat:{type:"private",id:42},from:{id:42},message_id:id,text:"A private incoming message"}});
   const webhook=(body:unknown,secret="webhook-secret")=>nativeFetch(base+"/api/telegram/webhook",{method:"POST",headers:{"content-type":"application/json","x-telegram-bot-api-secret-token":secret},body:JSON.stringify(body)});
   const finish=()=>Promise.all(vi.mocked(waitUntil).mock.calls.map(call=>call[0]));
-  it("enables by default without CRON_SECRET and replies after webhook acknowledgement",async()=>{
-    vi.stubEnv("TENANT_WORKER_MODE","");vi.stubEnv("CRON_SECRET","");await connect(1,false);
+  it("enables by default without CRON_SECRET and drafts after webhook acknowledgement",async()=>{
+    vi.stubEnv("TENANT_WORKER_MODE","");vi.stubEnv("CRON_SECRET","");vi.stubEnv("TENANT_DAILY_REPLY_LIMIT","1");await connect(1,false);
     const enabled=await request("/automation",1,"PUT",{enabled:true,consent:true});expect(enabled.status).toBe(200);
     await allowFixtureChat(1);
     let release!:()=>void;delayGate=new Promise(resolve=>{release=resolve;});
     const result=await webhook(incoming());expect(result.status).toBe(200);
     expect(waitUntil).toHaveBeenCalledTimes(1);expect(sent).toEqual([]);
     release();await finish();
-    expect(sent).toHaveLength(1);expect(sent[0]).toMatchObject({business_connection_id:"c1",chat_id:"42",text:"Test reply"});
-    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='601'")).rows[0].status).toBe("sent");
+    expect(sent).toEqual([]);
+    const history = await (await request("/messages?connection=c1&chat=42")).json();
+    expect(history.messages[0]).toMatchObject({ direction: "incoming", ai_draft: "Test reply" });
+    expect((await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"Edited draft"})).status).toBe(200);
+    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c1",chat_id:"42",text:"Edited draft"})]);
+    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='601'")).rows[0].status).toBe("drafted");
     expect((await nativeFetch(base+"/api/tenant-worker")).status).toBe(401);
   });
   it("retains explicit external mode and rejects invalid configuration",async()=>{
@@ -468,13 +479,13 @@ describe("automatic webhook worker",()=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);await connect(2);
     const responses=await Promise.all([webhook(incoming()),webhook(incoming()),webhook(incoming(602,2))]);
     expect(responses.every(r=>r.ok)).toBe(true);await finish();
-    expect(sent).toHaveLength(2);expect(sent.map(p=>p.business_connection_id).sort()).toEqual(["c1","c2"]);
-    expect((await db.query("select * from tenant_jobs where status='sent'")).rows).toHaveLength(2);
+    expect(sent).toEqual([]);
+    expect((await db.query("select * from tenant_jobs where status='drafted'")).rows).toHaveLength(2);
   });
   it("continues through several queued messages in the same conversation",async()=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);
     await Promise.all([webhook(incoming(601)),webhook(incoming(602)),webhook(incoming(603))]);await finish();
-    expect(sent).toHaveLength(3);expect((await db.query("select * from tenant_jobs where status='sent'")).rows).toHaveLength(3);
+    expect(sent).toEqual([]);expect((await db.query("select * from tenant_jobs where status='drafted'")).rows).toHaveLength(3);
   });
   it.each(["pause","revoke","cleanup"])("stops background delivery after %s during the delay",async action=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);
@@ -485,13 +496,6 @@ describe("automatic webhook worker",()=>{
     else await request("/history",1,"DELETE",undefined,{"x-confirm-inbox-cleanup":"DELETE_STORED_COPIES_ONLY"});
     release();await finish();expect(sent).toEqual([]);
     expect((await db.query("select * from tenant_conversations")).rows).toHaveLength(1);
-  });
-  it("keeps unknown sends blocked when later webhooks wake the queue",async()=>{
-    vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);uncertainSend=true;
-    await webhook(incoming());await finish();expect(sent).toHaveLength(1);
-    uncertainSend=false;await webhook(incoming(602));await finish();expect(sent).toHaveLength(1);
-    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='602'")).rows[0].status).toBe("pending");
-    await request("/jobs/601/cancel",1,"POST");await finish();expect(sent).toHaveLength(2);
   });
   it("fails closed when durable ingestion fails",async()=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);brokenStorage=true;
@@ -603,7 +607,7 @@ describe("per-conversation AI consent", () => {
     const prompt = vi.mocked(generateReply).mock.calls[0][0];
     expect(prompt.incomingText).toBe("approved incoming");
     expect(prompt.recentContext).toBe("");
-    expect(sent.map(m => m.text)).toEqual(["private human response","Test reply"]);
+    expect(sent.map(m => m.text)).toEqual(["private human response"]);
     expect(await claim()).toBeUndefined();
     await request("/history",1,"DELETE",undefined,{"x-confirm-inbox-cleanup":"DELETE_STORED_COPIES_ONLY"});
     expect((await (await request("/inbox")).json()).conversations[0]).toMatchObject({ai_allowed:true,last_message:null});

@@ -208,6 +208,18 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("loads the AI draft into the composer without sending it", async () => {
+  conversations[0].ai_allowed = true;
+  history["42"][0].ai_draft = "Suggested reply";
+  await open();
+  fireEvent.click(screen.getByRole("button", { name: "Use draft" }));
+  expect(composer().value).toBe("Suggested reply");
+  expect(sends).toEqual([]);
+  fireEvent.change(composer(), { target: { value: "Edited reply" } });
+  fireEvent.click(send());
+  await waitFor(() => expect(sends[0]).toMatchObject({ text: "Edited reply" }));
+});
+
 describe("user inbox workspace", () => {
   it("confirms per-chat changes without changing the open chat or its draft after navigation", async () => {
     await open();

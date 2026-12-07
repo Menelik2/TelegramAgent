@@ -39,6 +39,11 @@ const stamp = (date: string) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+const chatTitle = (chat: TenantConversation) => chat.contact_label || `Chat ${chat.chat_id}`;
+const chatAvatar = (chat: TenantConversation) => chat.contact_label
+  ? Array.from(chat.contact_label.replace(/^@/, "")).slice(0, 2).join("").toUpperCase()
+  : chat.chat_id.slice(-2);
+
 export default function TenantInbox({
   inbox,
   connections,
@@ -228,14 +233,14 @@ export default function TenantInbox({
                 className={`tenant-chat-row ${selected && conversationKey(c) === key ? "selected" : ""}`}
                 key={conversationKey(c)}
                 disabled={clearing}
-                aria-label={`Open chat ${c.chat_id}, connection ${c.connection_id}`}
+                aria-label={`Open ${c.contact_label || `chat ${c.chat_id}`}, connection ${c.connection_id}`}
                 aria-pressed={selected !== null && conversationKey(c) === key}
                 onClick={() => inbox.select(c)}
               >
-                <span className="tenant-avatar">{c.chat_id.slice(-2)}</span>
+                <span className="tenant-avatar">{chatAvatar(c)}</span>
                 <span className="tenant-chat-text">
                   <span className="tenant-row">
-                    <strong>Chat {c.chat_id}</strong>
+                    <strong>{chatTitle(c)}</strong>
                     <time dateTime={c.last_message_at || c.last_at}>
                       {new Date(
                         c.last_message_at || c.last_at,
@@ -341,10 +346,10 @@ export default function TenantInbox({
                   <ArrowLeft size={20} />
                 </button>
                 <span className="tenant-avatar">
-                  {selected.chat_id.slice(-2)}
+                  {chatAvatar(selected)}
                 </span>
                 <div>
-                  <h2>Chat {selected.chat_id}</h2>
+                  <h2>{chatTitle(selected)}</h2>
                   <p>
                     Connection <span>{selected.connection_id}</span>
                   </p>
@@ -401,7 +406,7 @@ export default function TenantInbox({
                   className="tenant-activation"
                   aria-label="Enable chat AI"
                 >
-                  <h3>Enable AI for chat {selected.chat_id}?</h3>
+                  <h3>Enable AI for {selected.contact_label || `chat ${selected.chat_id}`}?</h3>
                   <p>
                     This turns on AI drafting and resumes drafting in your other
                     AI-allowed chats. Telegram reply access is verified before

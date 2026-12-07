@@ -11,6 +11,7 @@ export class TenantSchemaError extends Error {
   }
 }
 function schemaMigration(path: string, code: string): string {
+  if (path.startsWith("rpc/tenant_ingest_with_contact")) return "20261207010000_tenant_contact_labels.sql";
   if (path.startsWith("rpc/tenant_save_reply_draft")) return "20261207000000_tenant_reply_drafts.sql";
   if (path.startsWith("tenant_ai_credentials")) return "20261105000000_tenant_ai_credentials.sql";
   if (path.startsWith("rpc/tenant_set_chat_ai") || path.startsWith("rpc/tenant_prepare_ai_reply") ||

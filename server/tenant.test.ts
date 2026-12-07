@@ -107,6 +107,7 @@ beforeAll(async()=>{
   await db.exec(await readFile("supabase/migrations/20261105010000_tenant_chat_ai.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261113000000_read_only_business_inbox.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261207000000_tenant_reply_drafts.sql","utf8"));
+  await db.exec(await readFile("supabase/migrations/20261207010000_tenant_contact_labels.sql","utf8"));
   vi.stubGlobal("fetch",vi.fn(async(input:string|URL|Request,init:RequestInit={})=>{
     const url=new URL(String(input));
     if(url.hostname==="tenant-storage.test") {
@@ -443,6 +444,28 @@ describe("automatic webhook worker",()=>{
   const incoming=(id=601,owner=1)=>({update_id:id,business_message:{business_connection_id:"c"+owner,chat:{type:"private",id:42},from:{id:42},message_id:id,text:"A private incoming message"}});
   const webhook=(body:unknown,secret="webhook-secret")=>nativeFetch(base+"/api/telegram/webhook",{method:"POST",headers:{"content-type":"application/json","x-telegram-bot-api-secret-token":secret},body:JSON.stringify(body)});
   const finish=()=>Promise.all(vi.mocked(waitUntil).mock.calls.map(call=>call[0]));
+  it("shows a Telegram username only in the inbox of the owning account", async () => {
+    await connect(1);
+    await connect(2);
+    const update = incoming();
+    await tenantWebhook({ ...update, business_message: {
+      ...update.business_message,
+      chat: { ...update.business_message.chat, username: "telegram_contact", first_name: "Contact" }
+    } });
+    await tenantWebhook({ ...update, business_message: {
+      ...update.business_message,
+      chat: { ...update.business_message.chat, username: "redelivery" }
+    } });
+    const ownerInbox = await (await request("/inbox", 1)).json();
+    const otherInbox = await (await request("/inbox", 2)).json();
+    expect(ownerInbox.conversations[0]).toMatchObject({ chat_id: "42", contact_label: "@telegram_contact" });
+    expect(otherInbox.conversations).not.toContainEqual(expect.objectContaining({ contact_label: "@telegram_contact" }));
+    await tenantWebhook({ ...incoming(602), business_message: {
+      ...incoming(602).business_message,
+      chat: { ...update.business_message.chat, first_name: "Display", last_name: "Name" }
+    } });
+    expect((await (await request("/inbox", 1)).json()).conversations[0].contact_label).toBe("Display Name");
+  });
   it("enables by default without CRON_SECRET and drafts after webhook acknowledgement",async()=>{
     vi.stubEnv("TENANT_WORKER_MODE","");vi.stubEnv("CRON_SECRET","");vi.stubEnv("TENANT_DAILY_REPLY_LIMIT","1");await connect(1,false);
     const enabled=await request("/automation",1,"PUT",{enabled:true,consent:true});expect(enabled.status).toBe(200);

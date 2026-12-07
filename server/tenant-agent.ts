@@ -172,7 +172,13 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
   const attachmentNote = messageText && mediaType ? `[Attachment: ${mediaType}. The attachment content is not available to the AI; use only the accompanying text.]` : "";
   const text = safeText([messageText || (mediaType ? "[Media] " + mediaType : ""), attachmentNote].filter(Boolean).join("\n\n"), 4096);
   if (!text || !Number.isSafeInteger(message.message_id) || !/^[1-9][0-9]*$/.test(String(message.chat.id))) return;
-  await tenantDb("rpc/tenant_ingest", "POST", { p_update: String(update.update_id), p_connection: connection.id, p_chat: String(message.chat.id), p_text: text, p_telegram: message.message_id });
+  const sender = String(message.from?.id) === String(message.chat.id) ? message.from : undefined;
+  const username = safeText(message.chat.username || sender?.username, 32);
+  const displayName = safeText([message.chat.first_name || sender?.first_name, message.chat.last_name || sender?.last_name].filter(Boolean).join(" "), 128);
+  await tenantDb("rpc/tenant_ingest_with_contact", "POST", {
+    p_update: String(update.update_id), p_connection: connection.id, p_chat: String(message.chat.id),
+    p_text: text, p_telegram: message.message_id, p_contact_label: username ? "@" + username : displayName
+  });
   const pending = await tenantDb<Array<{ update_id: string }>>(`tenant_jobs?select=update_id&update_id=${eq(String(update.update_id))}&status=eq.pending&limit=1`);
   return pending.length > 0;
 }

@@ -165,7 +165,7 @@ tenantRouter.get("/inbox", route(async (req, res) => {
   if (!Number.isSafeInteger(offset) || offset < 0) return res.status(400).json({ error: "Invalid page." });
   const search = String(req.query.q || "").trim();
   if (search && !/^\d{1,20}$/.test(search)) return res.status(400).json({ error: "Search using a numeric chat ID." });
-  type InboxRow = { owner_id: string; connection_id: string; chat_id: string; last_at: string; ai_allowed?: boolean; tenant_messages: Pick<TenantMessage,"body"|"direction"|"created_at">[] };
+  type InboxRow = { owner_id: string; connection_id: string; chat_id: string; last_at: string; contact_label?: string | null; ai_allowed?: boolean; tenant_messages: Pick<TenantMessage,"body"|"direction"|"created_at">[] };
   // The composite foreign key includes owner + connection + chat. Previews come from
   // removable copies, never from additional permanent personal-data storage.
   const listPath = `tenant_conversations?select=*,tenant_messages(body,direction,created_at)&owner_id=${eq(owner(res))}${search ? `&chat_id=like.*${search}*` : ""}&order=last_at.desc,connection_id.asc,chat_id.asc&limit=101&offset=${offset}&tenant_messages.order=id.desc&tenant_messages.limit=1`;
@@ -177,12 +177,12 @@ tenantRouter.get("/inbox", route(async (req, res) => {
     // conversation list. Show conversations without previews until it recovers.
     if (error instanceof TenantSchemaError) throw error;
     const plain = await tenantDb<Array<Omit<InboxRow, "tenant_messages">>>(
-      `tenant_conversations?select=owner_id,connection_id,chat_id,last_at,ai_allowed&owner_id=${eq(owner(res))}${search ? `&chat_id=like.*${search}*` : ""}&order=last_at.desc,connection_id.asc,chat_id.asc&limit=101&offset=${offset}`
+      `tenant_conversations?select=*&owner_id=${eq(owner(res))}${search ? `&chat_id=like.*${search}*` : ""}&order=last_at.desc,connection_id.asc,chat_id.asc&limit=101&offset=${offset}`
     );
     rows = plain.map(row => ({ ...row, tenant_messages: [] }));
   }
-  const conversations = rows.slice(0,100).map(({ owner_id, connection_id, chat_id, last_at, ai_allowed, tenant_messages }) => ({
-    owner_id, connection_id, chat_id, last_at, ai_allowed: ai_allowed ?? null, last_message: tenant_messages[0]?.body.slice(0,160) ?? null,
+  const conversations = rows.slice(0,100).map(({ owner_id, connection_id, chat_id, last_at, contact_label, ai_allowed, tenant_messages }) => ({
+    owner_id, connection_id, chat_id, last_at, contact_label: contact_label ?? null, ai_allowed: ai_allowed ?? null, last_message: tenant_messages[0]?.body.slice(0,160) ?? null,
     last_direction: tenant_messages[0]?.direction ?? null, last_message_at: tenant_messages[0]?.created_at ?? null
   }));
   return res.json({ conversations, hasMore: rows.length > 100, nextOffset: rows.length > 100 ? offset + 100 : null });

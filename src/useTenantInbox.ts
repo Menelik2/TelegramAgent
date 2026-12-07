@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 export type TenantConversation = {
   connection_id: string;
   chat_id: string;
+  contact_label?: string | null;
   last_at: string;
   ai_allowed?: boolean | null;
   last_message?: string | null;
@@ -201,6 +202,7 @@ export function useTenantInbox(auth: string, active: boolean) {
             scope.selected = {
               ...scope.selected,
               ai_allowed: current.ai_allowed,
+              contact_label: current.contact_label,
             };
             setSelected(scope.selected);
           }
@@ -288,6 +290,7 @@ export function useTenantInbox(auth: string, active: boolean) {
       chat_id: c.chat_id,
       last_at: c.last_at,
       ai_allowed: c.ai_allowed,
+      contact_label: c.contact_label,
     };
     scope.olderLoaded = false;
     scope.historyPending = false;

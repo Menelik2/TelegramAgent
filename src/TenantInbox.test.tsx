@@ -208,6 +208,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("shows the Telegram username in the conversation list and thread heading", async () => {
+  conversations[0].contact_label = "@telegram_contact";
+  render(<Harness />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open @telegram_contact, connection c1" }));
+  expect(await screen.findByRole("heading", { name: "@telegram_contact" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Chat 42" })).toBeNull();
+});
+
 it("loads the AI draft into the composer without sending it", async () => {
   conversations[0].ai_allowed = true;
   history["42"][0].ai_draft = "Suggested reply";

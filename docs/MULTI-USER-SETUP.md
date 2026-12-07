@@ -29,6 +29,9 @@ Official references:
    before deploying the draft-only worker. Eligible chats receive an AI draft in the
    dashboard. The account owner can choose **Use draft**, edit it, and select
    **Send reply** to deliver it to Telegram.
+   Apply [20261207010000_tenant_contact_labels.sql](../supabase/migrations/20261207010000_tenant_contact_labels.sql)
+   before deploying the webhook that records Telegram usernames and display names.
+   Existing conversations receive a label when a new eligible inbox message arrives.
 2. In BotFather, enable Business/Secretary support and configure your Mini App
    for `https://YOUR_DOMAIN/dashboard`. Set `APP_BASE_URL` to your HTTPS domain.
    Existing `/my-agent` links remain supported. If `APP_BASE_URL` is absent, the

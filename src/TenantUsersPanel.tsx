@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Send, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeft, Inbox, LockKeyhole, MessageSquare, ShieldCheck, Users } from "lucide-react";
 
 async function readJson(response: Response): Promise<Record<string, any>> {
   const raw = await response.text();
@@ -41,8 +41,8 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
   const [supportMessages, setSupportMessages] = useState<Array<{ id: number; body: string; direction: string; created_at: string }>>([]);
   const [supportError, setSupportError] = useState("");
   const [supportLoading, setSupportLoading] = useState(false);
-  const [supportDraft, setSupportDraft] = useState("");
-  const [supportSending, setSupportSending] = useState(false);
+  const inboxHeading = useRef<HTMLHeadingElement>(null);
+  const inboxTrigger = useRef<HTMLButtonElement | null>(null);
   const supportRequest = useRef(0);
 
   const openSupport = async (ownerId: string) => {
@@ -53,7 +53,6 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
     setThreads([]);
     setSupportMessages([]);
     setSupportError("");
-    setSupportDraft("");
     setSupportLoading(true);
     try {
       const response = await apiRequest("/api/agent/tenant-inbox/" + encodeURIComponent(ownerId));
@@ -77,7 +76,6 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
     setViewConnection(thread.connection_id);
     setSupportMessages([]);
     setSupportError("");
-    setSupportDraft("");
     setSupportLoading(true);
     try {
       const response = await apiRequest(
@@ -98,32 +96,12 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
     }
   };
 
-  const sendSupportReply = async () => {
-    const text = supportDraft.trim();
-    if (!viewOwner || !viewConnection || !viewChat || !text || supportSending) return;
-    setSupportSending(true);
-    setSupportError("");
-    try {
-      const response = await apiRequest("/api/agent/tenant-inbox/" + encodeURIComponent(viewOwner) + "/reply", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ connection: viewConnection, chat: viewChat, text }),
-      });
-      const data = await readJson(response);
-      if (!response.ok) throw new Error(data.error || "Send failed.");
-      setSupportDraft("");
-      setSupportMessages((prev) => [
-        ...prev,
-        { id: Date.now(), body: text, direction: "outgoing", created_at: new Date().toISOString() },
-      ]);
-    } catch (e) {
-      setSupportError(e instanceof Error ? e.message : "Could not send reply.");
-    } finally {
-      setSupportSending(false);
-    }
-  };
+  useEffect(() => {
+    if (viewOwner) inboxHeading.current?.focus();
+  }, [viewOwner]);
 
   const closeSupport = () => {
+    inboxTrigger.current?.focus();
     ++supportRequest.current;
     setSupportLoading(false);
     setViewOwner("");
@@ -132,7 +110,6 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
     setThreads([]);
     setSupportMessages([]);
     setSupportError("");
-    setSupportDraft("");
   };
 
   const load = async (nextOffset = 0) => {
@@ -163,7 +140,7 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
         <div>
           <div className="eyebrow">Administrator</div>
           <h1>Connected users</h1>
-          <p>Account health, private inbox access, and support replies when an owner grants permission.</p>
+          <p>Review connected accounts and open stored inbox copies shared by their owners.</p>
         </div>
         <button className="secondary-button" onClick={() => void load(0)} disabled={loading} aria-label="Refresh connected users">
           {loading ? "Loading…" : "Refresh"}
@@ -189,6 +166,81 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
           </div>
         </div>
       ) : null}
+
+      {viewOwner && (
+        <section className="panel support-inbox-panel" aria-label={`Stored inbox for Telegram ID ${viewOwner}`}>
+          <header className="support-inbox-header">
+            <div>
+              <h2 tabIndex={-1} ref={inboxHeading}>Stored inbox</h2>
+              <p>Telegram ID {viewOwner}</p>
+            </div>
+            <span className="support-read-only"><LockKeyhole size={14} aria-hidden /> Read-only · Access logged</span>
+            <button className="secondary-button compact" onClick={closeSupport}>
+              <ArrowLeft size={15} aria-hidden /> Back to accounts
+            </button>
+          </header>
+          <div className="support-inbox-layout" data-thread-open={Boolean(viewChat)}>
+            <nav className="support-threads" aria-label="Conversations">
+              <h3>Conversations</h3>
+              {threads.map((thread) => {
+                const selected = viewChat === thread.chat_id && viewConnection === thread.connection_id;
+                return (
+                  <button className="support-thread" aria-current={selected || undefined}
+                    key={thread.connection_id + "~" + thread.chat_id} onClick={() => void openThread(thread)}>
+                    <MessageSquare size={16} aria-hidden />
+                    <span><b>Chat {thread.chat_id}</b><small>{new Date(thread.last_at).toLocaleDateString()}</small></span>
+                  </button>
+                );
+              })}
+              {!threads.length && !supportLoading && !supportError && (
+                <p className="support-placeholder">No stored conversations.</p>
+              )}
+            </nav>
+            <div className="support-content" aria-busy={supportLoading}>
+              {viewChat && (
+                <div className="support-chat-heading">
+                  <button className="secondary-button compact support-back" onClick={() => {
+                    ++supportRequest.current;
+                    setViewChat("");
+                    setViewConnection("");
+                    setSupportMessages([]);
+                    setSupportError("");
+                    setSupportLoading(false);
+                  }}><ArrowLeft size={15} aria-hidden /> Conversations</button>
+                  <h3>Chat {viewChat}</h3>
+                </div>
+              )}
+              {supportLoading ? (
+                <p role="status" className="support-placeholder">Loading {viewChat ? "messages" : "conversations"}…</p>
+              ) : supportError ? (
+                <div className="support-placeholder" role="alert">
+                  <p>{supportError}</p>
+                  <button className="secondary-button compact" onClick={() => void (viewChat
+                    ? openThread({ chat_id: viewChat, connection_id: viewConnection })
+                    : openSupport(viewOwner))}>Retry</button>
+                </div>
+              ) : viewChat && supportMessages.length ? (
+                <div className="message-stream support-messages" tabIndex={0} aria-label="Stored messages">
+                  {supportMessages.map((message) => (
+                    <div className={`message-row ${message.direction === "outgoing" ? "outgoing" : ""}`} key={message.id}>
+                      <div className={`bubble ${message.direction === "outgoing" ? "bubble-ai" : "bubble-them"}`}>
+                        <b>{message.direction === "outgoing" ? "Outgoing" : "Incoming"}</b>
+                        <div>{message.body}</div>
+                        <time dateTime={message.created_at}>{new Date(message.created_at).toLocaleString()}</time>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="support-placeholder">
+                  <Inbox size={24} aria-hidden />
+                  <p>{viewChat ? "No stored messages in this conversation." : threads.length ? "Select a conversation to read its stored messages." : "Stored messages will appear here when available."}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       <div className="panel tenant-users-list">
         <div className="section-head" style={{ padding: "16px 16px 0" }}>
@@ -230,11 +282,14 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
               </span>
               <button
                 className="secondary-button compact"
-                disabled={supportLoading || !user.adminInboxAccess}
+                disabled={!user.adminInboxAccess}
                 title={user.adminInboxAccess ? "Open private inbox" : "Owner must enable support inbox access"}
-                onClick={() => void openSupport(user.ownerId)}
+                onClick={(event) => {
+                  inboxTrigger.current = event.currentTarget;
+                  void openSupport(user.ownerId);
+                }}
               >
-                View & reply
+                View inbox
               </button>
             </div>
           </div>
@@ -248,100 +303,6 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
           </div>
         ) : null}
       </div>
-
-      {viewOwner ? (
-        <section className="panel support-inbox-panel" aria-label={`Support inbox for ${viewOwner}`}>
-          <div className="section-head">
-            <h3>Support inbox · {viewOwner}</h3>
-            <button className="secondary-button compact" onClick={closeSupport}>
-              Close
-            </button>
-          </div>
-          <p className="helper-text" style={{ marginTop: 0 }}>
-            Requires the owner’s support-inbox permission. Access is audited. You can read messages and send private replies through their connected Telegram business connection.
-          </p>
-          {supportError ? (
-            <p role="alert" className="helper-text" style={{ color: "#ffb5c0" }}>
-              {supportError}
-            </p>
-          ) : null}
-          {supportLoading ? <p className="helper-text">Loading…</p> : null}
-
-          <div className="thread-chips">
-            {threads.map((thread) => (
-              <button
-                className={
-                  "secondary-button compact" +
-                  (viewChat === thread.chat_id && viewConnection === thread.connection_id ? " running" : "")
-                }
-                key={thread.connection_id + "~" + thread.chat_id}
-                onClick={() => void openThread(thread)}
-              >
-                {thread.chat_id} · {new Date(thread.last_at).toLocaleDateString()}
-              </button>
-            ))}
-          </div>
-
-          {!supportLoading && !supportError && threads.length === 0 ? (
-            <div className="empty-state">
-              <b>No stored conversations</b>
-              <p>When this account receives messages, threads will appear here.</p>
-            </div>
-          ) : null}
-
-          {viewChat ? (
-            <>
-              <div className="support-messages message-stream">
-                {supportMessages.length === 0 && !supportLoading ? (
-                  <p className="helper-text">No messages in this thread yet.</p>
-                ) : null}
-                {supportMessages.map((message) => (
-                  <div className={"message-row " + (message.direction === "outgoing" ? "outgoing" : "")} key={message.id}>
-                    <div className={"bubble " + (message.direction === "outgoing" ? "bubble-ai" : "bubble-them")}>
-                      {message.body}
-                      <time>{new Date(message.created_at).toLocaleString()}</time>
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="reply-box">
-                <label className="field-label" htmlFor="support-reply-input">
-                  Reply as support
-                </label>
-                <textarea
-                  id="support-reply-input"
-                  value={supportDraft}
-                  onChange={(e) => setSupportDraft(e.target.value)}
-                  placeholder={"Reply in chat " + viewChat + "…"}
-                  rows={3}
-                  maxLength={4096}
-                  disabled={supportSending || supportLoading}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      void sendSupportReply();
-                    }
-                  }}
-                />
-                <div className="reply-tools">
-                  <span className="helper-text" style={{ margin: 0 }}>
-                    Enter to send · Shift+Enter for new line
-                  </span>
-                  <button
-                    className="send-button"
-                    onClick={() => void sendSupportReply()}
-                    disabled={!supportDraft.trim() || supportSending || supportLoading}
-                    aria-label="Send support reply"
-                  >
-                    <Send size={16} aria-hidden />
-                    {supportSending ? "Sending…" : "Send"}
-                  </button>
-                </div>
-              </div>
-            </>
-          ) : null}
-        </section>
-      ) : null}
     </div>
   );
 }

@@ -363,8 +363,8 @@ app.get("/api/agent/tenant-users", async (req, res) => {
     return res.status(503).json({ ok: false, error: "Unable to load connected account overview. Check multi-user database setup." });
   }
 });
-// Operator support inbox routes (view + send when owner grants admin_inbox_access).
-registerAdminInboxRoutes(app, logEvent);
+// Read-only support inbox routes for accounts that granted access.
+registerAdminInboxRoutes(app);
 app.get("/api/inbox", requireDashboardAuth, async (_req, res) => {
   try { return res.json({ ok: true, persistent: isPersistentStoreConfigured(), multiUser: multiUserEnabled(), conversations: await listInbox() }); }
   catch (error) { return res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Live inbox unavailable." }); }

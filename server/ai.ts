@@ -196,6 +196,9 @@ export async function generateReply(input: {
   language?: string;
   replyLength?: string;
 }, overrideSettings?: { provider: "gemini" | "openai"; model: string; fallbackEnabled?: boolean; apiKey?: string }): Promise<string> {
+  // Common standalone identity checks can go to the owner without a provider call.
+  const question = input.incomingText.trim().replace(/[?？፧።.!]+$/u, "").trim();
+  if (/^(?:are you (?:really )?(?:human|(?:a |an )?(?:real person|human|bot|ai))|is (?:this|that) really you|(?:ሰው|ቦት|ሮቦት|ai|bot) (?:ነህ|ነሽ)|በእውነት (?:አንተ ነህ|አንቺ ነሽ))$/iu.test(question)) return "[ESCALATE]";
   if (contentReviewReason(input.incomingText)) return "[ESCALATE]";
   // Exclude flagged optional context without blocking later ordinary messages in the chat.
   function screened(value?: string) {

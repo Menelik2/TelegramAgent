@@ -27,7 +27,7 @@ describe("natural Telegram replies", () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     const instruction = provider === "openai" ? body.messages[0].content : body.systemInstruction.parts[0].text;
     expect(instruction).toContain("Do not volunteer or repeatedly announce that you are an AI");
-    expect(instruction).toContain("This reply is automated.");
+    expect(instruction).toContain("return exactly [ESCALATE] so the owner can answer personally");
     expect(instruction).toContain("Never claim to be human or to be the account owner.");
     expect(provider === "openai" ? body.max_tokens : body.generationConfig.maxOutputTokens).toBe(2400);
   });
@@ -55,6 +55,16 @@ describe("natural Telegram replies", () => {
     await expect(generateReply({ incomingText: "Explain both answers" }, settings(provider))).rejects.toThrow(/cut off/);
   });
 
+
+  it.each(["በእውነት አንተ ነህ?", "ሰው ነሽ?", "Bot ነህ?", "Are you a real person?"])("leaves a direct identity check to the owner: %s", async incomingText => {
+    expect(await generateReply({ incomingText }, settings("openai"))).toBe("[ESCALATE]");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("answers general questions about bots normally", async () => {
+    fetchMock.mockResolvedValue(Response.json({ choices: [{ message: { content: "A bot can send reminders." } }] }));
+    expect(await generateReply({ incomingText: "What can a Telegram bot do?" }, settings("openai"))).toBe("A bot can send reminders.");
+  });
 
   it("excludes sensitive history and still answers an ordinary follow-up", async () => {
     fetchMock.mockResolvedValue(Response.json({ choices: [{ message: { content: "Nine." } }] }));

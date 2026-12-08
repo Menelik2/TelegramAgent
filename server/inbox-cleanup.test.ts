@@ -50,6 +50,12 @@ beforeAll(async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
     if (url.hostname === "api.telegram.org") {
+      if (url.pathname.endsWith("/getChat")) {
+        const {chat_id} = JSON.parse(String(init.body));
+        if (chat_id === "43") return json({ok:true,result:{id:43,first_name:"Current",username:"current_handle"}});
+        if (chat_id === "44") return json({ok:true,result:{id:44,first_name:"Sam",last_name:"Day"}});
+        return json({ok:false},403);
+      }
       if (url.pathname.endsWith("getBusinessConnection")) return json({ ok: true, result: business });
       if (url.pathname.endsWith("sendMessage")) {
         sent.push(JSON.parse(String(init.body)));
@@ -60,6 +66,7 @@ beforeAll(async () => {
     if (url.hostname !== "storage.test") throw new Error("Unexpected network call");
     if (failStorage) return json({}, 503);
     const resource = url.pathname.replace("/rest/v1/", "");
+    if (resource === "agent_contacts") return json(["42","43","44","45"].map(sender_id => ({sender_id, enabled:true})));
     if (resource === "agent_events") return json([]);
     if (resource === "agent_owner_ids") return json([]);
     if (resource === "rpc/clear_agent_message_history") {
@@ -108,6 +115,20 @@ afterAll(async () => {
   if (server) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   if (db) await db.close();
   vi.unstubAllGlobals(); vi.unstubAllEnvs();
+});
+
+it("labels workspace contacts from Telegram or stored workspace profiles, keeping unknown identities unnamed", async () => {
+  await store.recordMessage(message());
+  await store.recordMessage({...message("business-a","45"), senderId:"1", username:"owner_name", direction:"outgoing"});
+  const plain = await (await request("/api/agent/contacts")).json();
+  expect(plain.contacts[0]).not.toHaveProperty("label");
+  const response = await request("/api/agent/contacts?labels=1");
+  expect(response.status).toBe(200);
+  const {contacts} = await response.json();
+  expect(contacts.map((c: {senderId:string;label:string|null}) => [c.senderId,c.label])).toEqual([
+    ["42","@private_handle"], ["43","@current_handle"], ["44","Sam Day"], ["45",null]
+  ]);
+  expect(sent).toEqual([]);
 });
 
 describe("inbox cleanup", () => {

@@ -116,11 +116,11 @@ function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: 
 }
 
 function ContactsPanel({ apiRequest, readJson, flash }: { apiRequest: (path: string, init?: RequestInit) => Promise<Response>; readJson: (r: Response) => Promise<Record<string, any>>; flash: (m: string) => void }) {
-  const [items, setItems] = useState<Array<{ senderId: string; enabled: boolean; note?: string }>>([]);
+  const [items, setItems] = useState<Array<{ senderId: string; enabled: boolean; label?: string | null; note?: string }>>([]);
   const [loading, setLoading] = useState(true);
   const load = () => {
     setLoading(true);
-    return apiRequest("/api/agent/contacts").then(async r => {
+    return apiRequest("/api/agent/contacts?labels=1").then(async r => {
       const d = await readJson(r);
       if (!r.ok) throw new Error(d.error || "Failed");
       setItems(d.contacts || []);
@@ -136,7 +136,7 @@ function ContactsPanel({ apiRequest, readJson, flash }: { apiRequest: (path: str
         {!loading && items.length === 0 && <p className="helper-text">No contacts yet. Allow them from Inbox.</p>}
         {items.map(c => (
           <div className="permission-row" key={c.senderId}>
-            <div className="permission-copy"><b>Telegram ID {c.senderId}</b><span>{c.enabled ? "Auto-reply on" : "Manual only"}</span></div>
+            <div className="permission-copy"><b>{c.label || "Unnamed contact"}</b><span>{c.enabled ? "Auto-reply on" : "Manual only"}</span></div>
             <button className="secondary-button compact" onClick={() => apiRequest("/api/agent/contacts/" + encodeURIComponent(c.senderId), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: !c.enabled }) }).then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Failed"); return load(); }).catch(e => flash(e instanceof Error ? e.message : "Update failed"))}>{c.enabled ? <><Pause size={14} /> Pause</> : <><Play size={14} /> Allow</>}</button>
           </div>
         ))}

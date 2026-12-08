@@ -92,7 +92,7 @@ it("saves and deletes a memory, changes a contact permission, and previews saved
       return Response.json({ memories: memory ? [{id:1, category:"fact", memory, enabled:memoryEnabled}] : [] });
     }
     if (url.endsWith("/contacts/42")) allowed = body.enabled;
-    if (url.endsWith("/contacts")) return Response.json({contacts:[{senderId:"42", enabled:allowed}]});
+    if (url.endsWith("/contacts?labels=1")) return Response.json({contacts:[{senderId:"42", label:"@office_contact", enabled:allowed}]});
     if (url.endsWith("/preferences")) {
       if (init?.method === "PUT") tone = body.tone;
       return Response.json({preferences:{tone}});
@@ -119,6 +119,8 @@ it("saves and deletes a memory, changes a contact permission, and previews saved
   click("Delete");
   await waitFor(() => expect(screen.queryByText("Office opens at ten")).toBeNull());
   click("Contacts");
+  await screen.findByText("@office_contact");
+  expect(screen.queryByText(/Telegram ID 42/)).toBeNull();
   fireEvent.click(await screen.findByRole("button", {name:"Allow"}));
   await screen.findByRole("button", {name:"Pause"});
   expect(allowed).toBe(true);

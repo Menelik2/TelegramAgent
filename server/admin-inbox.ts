@@ -1,37 +1,9 @@
 import type express from "express";
 import { rateLimit } from "./rate-limit.js";
-import { withOperationDeadline } from "./operation-deadline.js";
-import { multiUserEnabled, telegramCall } from "./tenant-agent.js";
+import { multiUserEnabled } from "./tenant-agent.js";
 import { tenantDb } from "./tenant-store.js";
 
 const validTenantOwner = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
-
-type TelegramProfile = { id: number; username?: string; first_name?: string; last_name?: string };
-
-function profileLabel(profile: TelegramProfile | undefined, ownerId: string) {
-  if (!profile || String(profile.id) !== ownerId) return null;
-  return profile.username ? "@" + profile.username : [profile.first_name, profile.last_name].filter(Boolean).join(" ").trim() || null;
-}
-
-export async function sharedOwnerLabels(ownerIds: string[], connections: Map<string, string>) {
-  const labels = new Map<string, string>();
-  // Keep profile lookups bounded. Missing Telegram data must not block inbox access.
-  await withOperationDeadline(4000, async () => {
-    for (let i = 0; i < ownerIds.length; i += 5) {
-      await Promise.all(ownerIds.slice(i, i + 5).map(async id => {
-        const chat = await telegramCall<TelegramProfile>("getChat", { chat_id: id }).catch(() => undefined);
-        let label = profileLabel(chat, id);
-        const connection = connections.get(id);
-        if (!label && connection) {
-          const business = await telegramCall<{user: TelegramProfile}>("getBusinessConnection", { business_connection_id: connection }).catch(() => undefined);
-          label = profileLabel(business?.user, id);
-        }
-        if (label) labels.set(id, label);
-      }));
-    }
-  });
-  return labels;
-}
 
 async function adminInboxConsent(ownerId: string): Promise<boolean> {
   const rows = await tenantDb<Array<{ admin_inbox_access: boolean }>>(`tenant_accounts?select=admin_inbox_access&owner_id=eq.${encodeURIComponent(ownerId)}&limit=1`);

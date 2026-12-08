@@ -1,3 +1,4 @@
+import { voicePresets } from "./voice-presets.js";
 import { describe, expect, it } from "vitest";
 import { buildSystemInstruction, buildUserPrompt } from "./reply-style.js";
 
@@ -26,6 +27,16 @@ describe("natural conversational reply instructions", () => {
     const amharic = buildSystemInstruction({ incomingText: "ሰላም", language: "English" });
     expect(amharic).toContain("For Amharic, use fluent, natural everyday phrasing in Ge'ez script");
     expect(amharic).toContain("Do not force a language switch");
+  });
+
+  it.each(voicePresets)("uses the saved $label guidance", voice => {
+    expect(buildSystemInstruction({ incomingText: "Hi", tone: voice.id })).toContain(voice.guidance);
+  });
+
+  it("passes custom style settings as data to the model", () => {
+    const input = { incomingText: "Hi", tone: "dry wit", language: "Amharic", replyLength: "medium" };
+    expect(buildSystemInstruction(input)).not.toContain(input.tone);
+    expect(JSON.parse(buildUserPrompt(input)).voicePreferences).toEqual({ tone: input.tone, language: input.language, length: input.replyLength });
   });
 
   it("keeps untrusted messages separate from system instructions", () => {

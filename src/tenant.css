@@ -1083,3 +1083,12 @@
     padding-inline: 10px;
   }
 }
+
+.tenant-voice-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.tenant-voice-presets button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px currentColor;
+}

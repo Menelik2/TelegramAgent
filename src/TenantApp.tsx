@@ -1,3 +1,4 @@
+import { voicePresets } from "../server/voice-presets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./tenant.css";
 import { Bot, Inbox, Settings, Activity, ShieldCheck } from "lucide-react";
@@ -510,6 +511,13 @@ export default function TenantApp() {
                     </button>
                     <hr />
                     <h3>Reply preferences</h3>
+                    <div role="group" aria-label="Reply tone presets" className="tenant-voice-presets">
+                      {voicePresets.map(voice => (
+                        <button key={voice.id} type="button" className="tenant-secondary" aria-pressed={tone === voice.id} onClick={() => setTone(voice.id)}>
+                          {voice.label}
+                        </button>
+                      ))}
+                    </div>
                     <label>
                       Reply tone
                       <input

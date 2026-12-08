@@ -1,3 +1,4 @@
+import { voicePresets as tones } from "../server/voice-presets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspaceInbox } from "./useWorkspaceInbox";
 import WebhookPanel from "./WebhookPanel";
@@ -71,12 +72,6 @@ function MemoryPanel({ apiRequest, readJson, flash }: { apiRequest: (path: strin
 }
 
 function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: string, init?: RequestInit) => Promise<Response>; readJson: (r: Response) => Promise<Record<string, any>>; flash: (m: string) => void }) {
-  const tones = [
-    { id: "warm, friendly, natural", label: "Warm & natural" },
-    { id: "concise, calm, professional", label: "Calm professional" },
-    { id: "playful, casual, light", label: "Playful" },
-    { id: "direct, clear, brief", label: "Direct" }
-  ];
   const languages = [
     { id: "match the sender; English message → English reply; Amharic → Amharic", label: "Match sender" },
     { id: "Amharic preferred when possible; still match if they write pure English", label: "Amharic preferred" },
@@ -98,7 +93,7 @@ function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: 
   const [simIn, setSimIn] = useState("");
   const [simOut, setSimOut] = useState("");
   const [simBusy, setSimBusy] = useState(false);
-  const selectedToneId = tones.some(t => t.id === tone) ? tone : "";
+  const selectedTone = tones.find(t => t.id === tone);
   const selectedLanguageId = (() => {
     const lower = language.toLowerCase();
     if (lower.includes("mirror") || lower.includes("same language as the last")) return languages[3].id;
@@ -135,22 +130,23 @@ function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: 
   };
   return (
     <div>
-      <div className="notice-card"><Sparkles size={18} /><div><b>Replies should sound like you</b><p>Set the tone, language, and length of replies.</p></div></div>
+      <div className="notice-card"><Sparkles size={18} /><div><b>Replies should sound like you</b><p>Choose a voice and try it with a sample message.</p></div></div>
       <div className="panel settings-panel" style={{ maxWidth: "100%" }}>
-        <div className="panel-heading"><div><h3><Sparkles size={17} /> Voice & style</h3><p>These preferences guide every automatic reply.{loading ? " Loading…" : ""}</p></div></div>
+        <div className="panel-heading"><div><h3><Sparkles size={17} /> Voice & style</h3><p>These preferences guide workspace replies.{loading ? " Loading…" : ""}</p></div></div>
         <label className="field-label">Tone</label>
-        <div className="choice-grid">{tones.map(t => (<button key={t.id} type="button" className={"choice " + (selectedToneId === t.id ? "choice-selected" : "")} onClick={() => setTone(t.id)}>{t.label}</button>))}</div>
-        <label className="field-label">Custom tone</label>
-        <input className="form-control" value={tone} onChange={e => setTone(e.target.value)} />
+        <div className="choice-grid">{tones.map(t => (<button key={t.id} type="button" className={"choice " + (selectedTone?.id === t.id ? "choice-selected" : "")} aria-pressed={selectedTone?.id === t.id} onClick={() => setTone(t.id)}>{t.label}</button>))}</div>
+        {selectedTone && <p className="helper-text">{selectedTone.guidance}</p>}
+        <label className="field-label" htmlFor="custom-tone">Custom tone</label>
+        <input id="custom-tone" className="form-control" maxLength={100} value={tone} onChange={e => setTone(e.target.value)} />
         <label className="field-label">Language</label>
         <div className="choice-grid">{languages.map(t => (<button key={t.id} type="button" className={"choice " + (selectedLanguageId === t.id ? "choice-selected" : "")} onClick={() => setLanguage(t.id)}>{t.label}</button>))}</div>
         <label className="field-label">Reply length</label>
         <div className="choice-grid">{lengths.map(t => (<button key={t.id} type="button" className={"choice " + (selectedLengthId === t.id ? "choice-selected" : "")} onClick={() => setReplyLength(t.id)}>{t.label}</button>))}</div>
         <div className="toggle-row"><div><b>Use saved memories</b></div><button type="button" className={"secondary-button compact " + (memoryEnabled ? "running" : "")} onClick={() => setMemoryEnabled(v => !v)}>{memoryEnabled ? "On" : "Off"}</button></div>
-        <button className="primary-button" onClick={save} disabled={saving || loading || !preferencesReady}>{saving ? "Saving…" : "Save personality"}</button>
+        <button className="primary-button" onClick={save} disabled={saving || loading || !preferencesReady || !tone.trim()}>{saving ? "Saving…" : "Save personality"}</button>
       </div>
       <div className="panel settings-panel" style={{ maxWidth: "100%", marginTop: 16 }}>
-        <div className="panel-heading"><div><h3>Test a reply</h3><p>Simulate without sending to Telegram.</p></div></div>
+        <div className="panel-heading"><div><h3>Test a reply</h3><p>Preview the current voice before saving. The sample stays off Telegram.</p></div></div>
         <textarea className="form-control" style={{ minHeight: 64 }} value={simIn} onChange={e => setSimIn(e.target.value)} placeholder="Sample message from a contact" />
         <button className="secondary-button" style={{ marginTop: 12 }} disabled={simBusy || !simIn.trim()} onClick={() => {
           setSimBusy(true); setSimOut("");

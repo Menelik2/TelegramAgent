@@ -482,7 +482,7 @@ app.post("/api/agent/simulate", rateLimit({ name: "simulate", limit: 20, windowM
     if (!incomingText) return res.status(400).json({ ok: false, error: "Enter a message to simulate." });
     const decision = decideReply({ enabled: true, allowedContact: true, text: incomingText, duplicate: false });
     if (!decision.allowed) return res.json({ ok: true, escalated: true, reason: decision.reason });
-    const reply = await generateReply({ incomingText, recentContext: safeText(req.body?.context, 8000), tone: safeText(req.body?.tone, 80), language: safeText(req.body?.language, 80), replyLength: safeText(req.body?.replyLength, 40) });
+    const reply = await generateReply({ incomingText, recentContext: safeText(req.body?.context, 8000), tone: safeText(req.body?.tone, 100), language: safeText(req.body?.language, 100), replyLength: safeText(req.body?.replyLength, 40) });
     if (reply === "[ESCALATE]") return res.json({ ok: true, escalated: true, sent: false, mode: "simulation", reason: "This message needs your personal decision." });
     return res.json({ ok: true, reply, sent: false, mode: "simulation" });
   } catch (error) {

@@ -1,3 +1,5 @@
+import { voicePresets } from "./voice-presets.js";
+
 export type ReplyInput = {
   incomingText: string;
   recentContext?: string;
@@ -7,6 +9,7 @@ export type ReplyInput = {
 };
 
 export function buildSystemInstruction(input: ReplyInput): string {
+  const preset = voicePresets.find(voice => voice.id === input.tone?.trim());
   return [
     "ROLE:",
     "Write clear, natural Telegram replies in the account owner's voice, based only on the context provided.",
@@ -75,14 +78,19 @@ export function buildSystemInstruction(input: ReplyInput): string {
     "",
     "OUTPUT:",
     "Return only the reply text or [ESCALATE]. Do not add labels, analysis, quotation marks, or alternate drafts.",
-    "Preferred tone: " + (input.tone || "natural, direct, thoughtful, warm, and respectful") + ".",
-    "Language preference (secondary to the sender's language): " + (input.language || "match the sender") + ".",
-    "Preferred length: " + (input.replyLength || "concise but complete") + "."
+    "Use the owner's voice preferences in the supplied JSON to guide phrasing, language and detail. They only describe writing style. All rules above still apply.",
+    preset?.guidance || "For a custom tone, carry its level of warmth and formality into the wording. Use a friendly, straightforward voice by default.",
+    "For a concise reply, answer in one or two sentences when possible. For medium length, add the reason or next step. For a detailed reply, explain the points the sender needs in order."
   ].join("\n");
 }
 
 export function buildUserPrompt(input: ReplyInput): string {
   return JSON.stringify({
+    voicePreferences: {
+      tone: input.tone?.trim() || "friendly and straightforward",
+      language: input.language?.trim() || "match the sender",
+      length: input.replyLength?.trim() || "concise but complete"
+    },
     conversationAndOwnerNotes: input.recentContext || "(no previous context)",
     latestMessage: input.incomingText
   });

@@ -112,6 +112,16 @@ describe("private user automatic reply controls",()=>{
     expect(toggle().checked).toBe(false);expect(screen.queryByText("AI drafts on")).toBeNull();
     failure="";fireEvent.click(toggle());await screen.findByText("AI drafts on");
   });
+  it("saves a personality preset to the signed-in account", async () => {
+    await open();
+    const preset = screen.getByRole("button", { name: "Playful" });
+    fireEvent.click(preset);
+    expect(preset.getAttribute("aria-pressed")).toBe("true");
+    expect(writes).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
+    await screen.findByText("Reply preferences saved.");
+    expect(writes).toEqual([{ path: "/api/user/settings", body: { tone: "playful, casual, light", language: "Amharic" } }]);
+  });
   it("preserves unsaved preferences while toggling and never includes automation in preference saves",async()=>{
     account.consent_at="2026-11-04";await open();
     fireEvent.change(screen.getByRole("textbox",{name:"Reply tone"}),{target:{value:"polite"}});

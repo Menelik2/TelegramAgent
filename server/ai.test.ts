@@ -25,6 +25,9 @@ describe("natural Telegram replies", () => {
     const result = await generateReply({ incomingText: "What time is the train? Also explain the other route. " + "More context. ".repeat(60) }, settings(provider));
     expect(result).toBe(reply.trim());
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const instruction = provider === "openai" ? body.messages[0].content : body.systemInstruction.parts[0].text;
+    expect(instruction).toContain("Do not volunteer or repeatedly announce that you are an AI");
+    expect(instruction).toContain("I’m the automated chat assistant for this account");
     expect(provider === "openai" ? body.max_tokens : body.generationConfig.maxOutputTokens).toBe(2400);
   });
 
@@ -40,8 +43,6 @@ describe("natural Telegram replies", () => {
     expect(body.messages[0].content).toContain("Do not simply copy, paraphrase line by line, or echo the sender's latest private message");
     expect(body.messages[0].content).toContain("Never use the same acknowledgement or opening repeatedly");
     expect(body.messages[0].content).toContain("Use contact-specific notes only for the matching contact");
-    expect(body.messages[0].content).toContain("Do not volunteer or repeatedly announce that you are an AI");
-    expect(body.messages[0].content).toContain("If asked directly whether you are AI, a bot, or automated, answer truthfully");
     expect(body.messages[0].content).not.toContain("latest incoming message is English");
     expect(body.max_tokens).toBe(2400);
   });

@@ -423,11 +423,15 @@ app.post("/api/inbox/:chatId/reply", rateLimit({ name: "manual-reply", limit: 30
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(manualPayload) });
     const body = await apiResponse.json() as { ok?: boolean; description?: string; result?: { message_id?: number; date?: number } };
     if (!apiResponse.ok || !body.ok) return res.status(502).json({ ok: false, error: body.description || "Telegram delivery failed." });
+    let stored = true;
     try {
       await recordMessage({ businessConnectionId: conversation.businessConnectionId, chatId, senderId: conversation.senderId, senderName: conversation.senderName, username: conversation.username, direction: "outgoing", text, telegramMessageId: body.result?.message_id, createdAt: body.result?.date ? new Date(body.result.date * 1000).toISOString() : undefined });
-    } catch { await logEvent("inbox_write_failed", "Manual reply was sent, but its inbox copy could not be saved.", { chatId, senderId: conversation.senderId }); }
+    } catch {
+      stored = false;
+      await logEvent("inbox_write_failed", "Manual reply was sent, but its inbox copy could not be saved.", { chatId, senderId: conversation.senderId });
+    }
     await logEvent("manual_reply_sent", "Owner sent a manual Telegram reply.", { chatId, senderId: conversation.senderId });
-    return res.json({ ok: true, sent: true });
+    return res.json({ ok: true, sent: true, stored });
   } catch (error) { return res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Could not send reply." }); }
 });
 app.get("/api/activity", requireDashboardAuth, async (req, res) => {
@@ -622,13 +626,14 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
     Boolean(message.outgoing) ||
     Boolean(message.sender_business_bot);
   if (isOwnMessage) {
+    const peer = mode === "business" && message.chat?.type === "private" ? message.chat : message.from;
     if (isPersistentStoreConfigured()) {
       try {
         await recordMessage({
           updateId, telegramMessageId: Number(message.message_id) || undefined,
-          businessConnectionId, chatId, senderId,
-          senderName: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || String(message.from?.username || senderId),
-          username: String(message.from?.username || ""), direction: "outgoing", text,
+          businessConnectionId, chatId, senderId: String(peer?.id ?? senderId),
+          senderName: [peer?.first_name, peer?.last_name].filter(Boolean).join(" ") || String(peer?.username || peer?.id || senderId),
+          username: String(peer?.username || ""), direction: "outgoing", text,
           createdAt: message.date ? new Date(Number(message.date) * 1000).toISOString() : undefined
         });
       } catch { /* best-effort */ }

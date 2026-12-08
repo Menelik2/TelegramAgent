@@ -59,6 +59,18 @@ describe("Workspace / Inbox controls",()=>{
     fireEvent.click(screen.getByRole("button",{name:"Send"}));
     await screen.findByText("My manual reply");expect(replies).toEqual([{id:"direct~42",text:"My manual reply"}]);
   });
+  it("shows the contact username and lets the operator recover from an empty search", async () => {
+    conversations[0].username = "alex_contact";
+    await openInbox();
+    expect(screen.getByRole("button", { name: /@alex_contact/ })).toBeTruthy();
+    const search = screen.getByRole("textbox", { name: "Search" });
+    fireEvent.change(search, { target: { value: "Alex" } });
+    expect(document.querySelectorAll(".conversation")).toHaveLength(1);
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.getByText("No matching conversations")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(document.querySelectorAll(".conversation")).toHaveLength(2);
+  });
   it("preserves each draft when navigating between conversations and returning to the mobile list",async()=>{
     await openInbox();fireEvent.change(screen.getByRole("textbox",{name:"Reply message"}),{target:{value:"For Alex"}});
     fireEvent.click(screen.getByRole("button",{name:/Blair/}));await screen.findByText("Hello Blair");
@@ -69,10 +81,14 @@ describe("Workspace / Inbox controls",()=>{
     expect((screen.getByRole("textbox",{name:"Reply message"}) as HTMLTextAreaElement).value).toBe("For Alex");
   });
   it("clears the inbox after the updated confirmation phrase",async()=>{
-    await openInbox();vi.spyOn(window,"prompt").mockReturnValue("CLEAR INBOX");
+    await openInbox();
+    fireEvent.click(screen.getByRole("button",{name:/Blair/}));
+    await screen.findByText("Hello Blair");
+    vi.spyOn(window,"prompt").mockReturnValue("CLEAR INBOX");
     fireEvent.click(screen.getByRole("button",{name:"Clear inbox"}));
     await screen.findByText("No conversations");
     expect(document.querySelectorAll(".conversation")).toHaveLength(0);
+    expect(document.querySelector(".inbox-list")?.classList.contains("mobile-hidden")).toBe(false);
   });
   it("does not send on IME composition or Shift+Enter",async()=>{
     await openInbox();const input=screen.getByRole("textbox",{name:"Reply message"});

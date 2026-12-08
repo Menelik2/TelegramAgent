@@ -2,14 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type InboxMessage = { id: string; from: "them" | "ai"; text: string; time: string };
 export type InboxContact = { id: string; senderId?: string; name: string; handle: string; initials: string; color: string; last: string; time: string; allowed: boolean | null; messages: InboxMessage[] };
-export type ActivityEvent = { id?: number; kind: string; detail: string; createdAt?: string };
 
 type State = {
   key: string; contacts: InboxContact[]; selectedId: string; drafts: Record<string, string>; live: boolean; loading: boolean; error: string; historyError: string; historyLoading: boolean; olderLoading: boolean; offset: number; hasMore: boolean;
   sending: boolean; cleaning: boolean; permissionPending: string[]; revision: number;
-  events: ActivityEvent[]; metrics: { messages: number; replies: number; review: number }; multiUser: boolean;
+  multiUser: boolean;
 };
-const empty = (key: string): State => ({ key, contacts: [], selectedId: "", drafts: {}, live: false, loading: false, error: "", historyError: "", historyLoading: false, olderLoading: false, offset: 0, hasMore: false, sending: false, cleaning: false, permissionPending: [], revision: 0, events: [], metrics: { messages: 0, replies: 0, review: 0 }, multiUser: false });
+const empty = (key: string): State => ({ key, contacts: [], selectedId: "", drafts: {}, live: false, loading: false, error: "", historyError: "", historyLoading: false, olderLoading: false, offset: 0, hasMore: false, sending: false, cleaning: false, permissionPending: [], revision: 0, multiUser: false });
 
 function mapMessages(rows: Array<Record<string, any>>): InboxMessage[] {
   return rows.map(m => ({ id: String(m.id ?? `${m.direction}:${m.createdAt}:${m.text}`), from: m.direction === "outgoing" ? "ai" : "them", text: String(m.text || ""), time: m.createdAt ? new Date(m.createdAt).toLocaleString() : "" }));
@@ -38,7 +37,11 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
       let data: Record<string, any>;
       try { data = await response.json(); } catch { throw new Error(`Inbox API returned an invalid response (${response.status}). Check the API deployment.`); }
       if (!response.ok) {
-        if (response.status === 401) patch(() => ({ ...empty(key), error: "Dashboard authorization expired. Check your token in Settings." }));
+        if (response.status === 401) {
+          scope.list++;
+          scope.history++;
+          patch(() => ({ ...empty(key), error: "Dashboard authorization expired. Check your token in Settings." }));
+        }
         throw new Error(data.error || `Request failed (${response.status}).`);
       }
       return data;
@@ -53,36 +56,28 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
     const tokenN = ++scope.list;
     patch(s => ({ ...s, loading: true, error: s.error && s.contacts.length ? s.error : "" }));
     try {
-      const [inbox, permissions, activity] = await Promise.allSettled([
-        request("/api/inbox"),
-        request("/api/agent/contacts"),
-        request("/api/activity?limit=100")
-      ]);
+      const inbox = await request("/api/inbox");
       if (!valid() || tokenN !== scope.list) return false;
-      if (inbox.status === "rejected") throw inbox.reason;
-      const permissionMap = permissions.status === "fulfilled"
-        ? new Map<string, boolean>((permissions.value.contacts || []).map((p: { senderId: string; enabled: boolean }) => [String(p.senderId), p.enabled]))
-        : null;
+      if (inbox.persistent === false) throw new Error("Connect Supabase to store and load Workspace conversations.");
       patch(s => {
-        const contacts: InboxContact[] = (inbox.value.conversations || []).map((item: Record<string, any>, i: number) => {
+        const contacts: InboxContact[] = (inbox.conversations || []).map((item: Record<string, any>, i: number) => {
           const id = String(item.conversationId || item.chatId);
           const old = s.contacts.find(c => c.id === id);
-          const name = String(item.senderName || item.username || item.chatId || "Unknown");
-          const senderId = String(item.senderId || "").trim() || (/^-?\d{5,22}$/.test(String(item.chatId || "")) ? String(item.chatId) : "");
+          const name = item.username ? `@${item.username}` : String(item.senderName || item.chatId || "Unknown");
+          const senderId = String(item.senderId || "").trim() || (/^\d{1,22}$/.test(String(item.chatId || "")) ? String(item.chatId) : "");
           return {
             id,
             senderId: senderId || undefined,
             name,
-            handle: item.username ? "@" + item.username : `id ${senderId || item.chatId}`,
-            initials: name.split(/\s+/).slice(0, 2).map(v => v[0]).join("").toUpperCase() || "?",
+            handle: item.username && item.senderName && item.senderName !== item.username ? String(item.senderName) : `id ${senderId || item.chatId}`,
+            initials: name.replace(/^@/, "").split(/\s+/).slice(0, 2).map(v => v[0]).join("").toUpperCase() || "?",
             color: ["lilac", "blue", "mint", "peach"][i % 4],
             last: item.lastMessage || "",
             time: item.lastMessageAt ? new Date(item.lastMessageAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "",
-            allowed: permissionMap ? (senderId && permissionMap.has(senderId) ? permissionMap.get(senderId)! : false) : null,
+            allowed: null,
             messages: old?.messages || []
           };
         });
-        const events = (activity.status === "fulfilled" ? activity.value.events : s.events) || [];
         return {
           ...s,
           contacts,
@@ -90,15 +85,20 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
           live: true,
           loading: false,
           revision: s.revision + 1,
-          multiUser: inbox.value.multiUser === true,
-          error: permissionMap ? "" : "Contact permissions are unavailable. Reload before changing auto-reply settings.",
-          events,
-          metrics: {
-            messages: (inbox.value.conversations || []).reduce((n: number, c: { messageCount?: number }) => n + Number(c.messageCount || 0), 0),
-            replies: events.filter((e: ActivityEvent) => ["reply_sent", "manual_reply_sent"].includes(e.kind)).length,
-            review: events.filter((e: ActivityEvent) => ["owner_review_required", "blocked", "delivery_failed"].includes(e.kind)).length
-          }
+          multiUser: inbox.multiUser === true,
+          error: ""
         };
+      });
+      // Reading a thread does not require the contact permissions service.
+      void request("/api/agent/contacts").then(data => {
+        if (!valid() || tokenN !== scope.list) return;
+        const allowed = new Map<string, boolean>((data.contacts || []).map((p: { senderId: string; enabled: boolean }) => [String(p.senderId), p.enabled]));
+        patch(s => ({
+          ...s,
+          contacts: s.contacts.map(c => c.allowed === null ? { ...c, allowed: allowed.get(c.senderId || "") ?? false } : c)
+        }));
+      }).catch(() => {
+        if (valid() && tokenN === scope.list) patch(s => ({ ...s, error: "Contact permissions are unavailable. Reload before changing auto-reply settings." }));
       });
       return true;
     } catch (error) {
@@ -164,7 +164,7 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
     if (!token || !active) return;
     void refreshWithHistory();
     const timer = window.setInterval(() => {
-      if (!scope.sending && !scope.cleaning && !scope.older) void refreshWithHistory();
+      if (!latest.current.loading && !scope.sending && !scope.cleaning && !scope.older && !scope.permissions.size) void refreshWithHistory();
     }, 15000);
     return () => window.clearInterval(timer);
   }, [token, active, refreshWithHistory, scope]);
@@ -188,14 +188,14 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
     scope.sending = true;
     patch(s => ({ ...s, sending: true }));
     try {
-      await request(`/api/inbox/${encodeURIComponent(selected.id)}/reply`, {
+      const result = await request(`/api/inbox/${encodeURIComponent(selected.id)}/reply`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text })
       });
       if (!valid()) return;
       patch(s => ({ ...s, drafts: { ...s.drafts, [selected.id]: "" }, sending: false }));
-      notice.current("Reply sent.");
+      notice.current(result.stored === false ? "Telegram delivered your reply, but the inbox copy could not be saved." : "Reply sent.");
       if (latest.current.selectedId === selected.id) await loadHistory(selected.id, 0);
       await refresh();
     } catch (error) {

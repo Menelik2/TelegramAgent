@@ -239,13 +239,17 @@ function mapConversationRow(row: Record<string, unknown>): InboxConversation {
   const chatId = String(row.chat_id);
   // Private chats: Telegram chat_id === user id. Recover missing sender_id so Allow AI works.
   const rawSender = String(row.sender_id || "").trim();
-  const senderId = rawSender || (/^-?\d{5,22}$/.test(chatId) ? chatId : "");
+  const privateChat = /^\d{1,22}$/.test(chatId);
+  const senderId = privateChat ? chatId : rawSender;
+  // Older outgoing Business messages stored the owner's profile as the contact.
+  const wrongProfile = privateChat && rawSender !== "" && rawSender !== chatId;
+  const username = wrongProfile ? "" : String(row.username || "");
   return {
     conversationId: conversationId(connectionId, chatId), chatId,
     businessConnectionId: connectionId,
     senderId,
-    senderName: String(row.sender_name || row.username || chatId),
-    username: String(row.username || ""),
+    senderName: wrongProfile ? chatId : String(row.sender_name || username || chatId),
+    username,
     lastMessage: String(row.message_text || "").slice(0, 280),
     lastMessageAt: String(row.last_message_at),
     lastDirection: row.last_direction === "outgoing" ? "outgoing" : "incoming",

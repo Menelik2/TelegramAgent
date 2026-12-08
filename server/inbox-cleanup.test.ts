@@ -149,6 +149,11 @@ describe("inbox cleanup", () => {
     expect((await request("/api/inbox/business-a~42/reply", "POST")).status).toBe(403);
     expect(sent).toEqual([]);
   });
+  it("keeps the peer as the permission target for older outgoing Business copies", async () => {
+    await store.recordMessage({ ...message("business-a"), senderId: "1", username: "workspace_owner", direction: "outgoing" });
+    const [conversation] = await store.listInbox();
+    expect(conversation).toMatchObject({ senderId: "42", username: "", senderName: "42" });
+  });
   it("routes Business replies only through the exact connection", async () => {
     await store.recordMessage(message("business-a"));
     expect((await request("/api/inbox/business-b~42/reply", "POST")).status).toBe(404);
@@ -190,6 +195,6 @@ describe("inbox cleanup", () => {
     expect((await request("/api/inbox/direct~42/reply", "POST")).status).toBe(502);
     failDelivery = false; failCopy = true;
     const response = await request("/api/inbox/direct~42/reply", "POST");
-    expect(await response.json()).toMatchObject({ ok: true, sent: true });
+    expect(await response.json()).toMatchObject({ ok: true, sent: true, stored: false });
   });
 });

@@ -45,6 +45,17 @@ function setup(token="token-a") {return renderHook(({token})=>useWorkspaceInbox(
 const loaded=async(result:{current:ReturnType<typeof useWorkspaceInbox>})=>waitFor(()=>expect(result.current.selected?.messages.length).toBeGreaterThan(0));
 
 describe("Workspace inbox behavior",()=>{
+  it("opens the thread while permissions are still loading", async () => {
+    const permissions = deferred<Response>();
+    const normal = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input, init) =>
+      String(input).endsWith("/api/agent/contacts") ? permissions.promise : normal(input, init));
+    const { result } = setup();
+    await loaded(result);
+    expect(result.current.selected?.allowed).toBeNull();
+    await act(async () => { permissions.resolve(response({ contacts: [{ senderId: "42", enabled: true }] })); });
+    await waitFor(() => expect(result.current.selected?.allowed).toBe(true));
+  });
   it("keeps the selected chat populated and reloads messages after refresh",async()=>{
     const {result}=setup();await loaded(result);
     messages["direct~42"].push(message(5,"New message"));
@@ -68,6 +79,16 @@ describe("Workspace inbox behavior",()=>{
     act(()=>result.current.select("business-a~43"));act(()=>result.current.setDraft("B"));
     await act(async()=>{gate.resolve(response({sent:true}));await sending;});
     expect(sendCalls).toEqual(["direct~42"]);expect(result.current.draft).toBe("B");
+  });
+  it("confirms delivery when storing the copy fails", async () => {
+    sendOverride = async () => response({ sent: true, stored: false });
+    const { result } = setup();
+    await loaded(result);
+    act(() => result.current.setDraft("Send once"));
+    await act(async () => { await result.current.send(); });
+    expect(sendCalls).toHaveLength(1);
+    expect(result.current.draft).toBe("");
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining("inbox copy could not be saved"));
   });
   it("preserves a failed reply draft",async()=>{
     sendOverride=async()=>response({error:"Not authorized"},403);

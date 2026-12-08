@@ -12,6 +12,7 @@ let claimed = new Set<string>();
 let messages: Array<Record<string, unknown>> = [];
 let failPreferences = false, failContacts = false, claimStatus = 200, failMessage = false;
 let memoryEnabled = false;
+let notes: Array<{ id: number; memory: string; enabled: boolean }> = [];
 let sends = 0, enabled = false, allowed = false, uncertain = false, rejected = false;
 const incoming = { update_id: 71001, message: { message_id: 88, chat: { type: "private", id: 42 }, from: { id: 42 }, text: "Hello" } };
 const webhook = (secret = "test-secret") => nativeFetch(base + "/api/telegram/webhook", {
@@ -45,7 +46,18 @@ beforeAll(async () => {
     if (table === "agent_owner_settings") return json([{ owner_user_ids: ["1"] }]);
     if (table === "agent_contacts") return failContacts ? json({}, 503) : json([{ sender_id: "42", enabled: allowed, note: "Prefers morning calls" }]);
     if (table === "agent_preferences") return failPreferences ? json({}, 503) : json([{ automation_enabled: enabled, memory_enabled: memoryEnabled }]);
-    if (table === "agent_memories") return json([]);
+    if (table === "agent_memories") {
+      const id = url.searchParams.get("id");
+      if (init.method === "PATCH") {
+        const note = notes.find(n => id === "eq." + n.id);
+        if (note) Object.assign(note, JSON.parse(String(init.body)));
+        return json(note ? [{id: note.id}] : []);
+      }
+      let result = notes;
+      if (id?.startsWith("lt.")) result = result.filter(n => n.id < Number(id.slice(3)));
+      if (url.searchParams.get("enabled") === "eq.true") result = result.filter(n => n.enabled);
+      return json(result.slice(0, Number(url.searchParams.get("limit"))));
+    }
     if (table === "agent_events") return json([]);
     if (table === "agent_messages") {
       if (failMessage) return json({}, 503);
@@ -64,7 +76,7 @@ beforeAll(async () => {
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-beforeEach(() => { claimed = new Set(); messages = []; failPreferences = failContacts = failMessage = false; claimStatus = 200; sends = 0; enabled = allowed = uncertain = rejected = memoryEnabled = false; vi.mocked(generateReply).mockReset().mockResolvedValue("Hello back"); });
+beforeEach(() => { notes = []; claimed = new Set(); messages = []; failPreferences = failContacts = failMessage = false; claimStatus = 200; sends = 0; enabled = allowed = uncertain = rejected = memoryEnabled = false; vi.mocked(generateReply).mockReset().mockResolvedValue("Hello back"); });
 afterAll(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()));
   vi.unstubAllGlobals(); vi.unstubAllEnvs();
@@ -78,6 +90,33 @@ describe("legacy webhook retry recovery", () => {
     expect(input.incomingText).toBe("Hello");
     expect(input.recentContext).toContain("No earlier conversation history is available");
     expect(input.recentContext?.includes("Prefers morning calls")).toBe(useMemory);
+  });
+  it("uses edited, enabled workspace notes and excludes paused notes from replies", async () => {
+    notes = [{id:2, memory:"Closed Fridays", enabled:true}, {id:1, memory:"Old opening time", enabled:true}];
+    const patch = (id: number, body: unknown, token = "admin-test") => nativeFetch(base + "/api/agent/memories/" + id, {
+      method: "PATCH", headers: {"x-dashboard-token":token,"content-type":"application/json"}, body: JSON.stringify(body)
+    });
+    expect((await patch(1, {enabled:false}, "bad")).status).toBe(401);
+    expect((await patch(1, {enabled:"false"})).status).toBe(400);
+    expect((await patch(42, {enabled:false})).status).toBe(404);
+    expect((await patch(2, {enabled:false})).status).toBe(200);
+    expect((await patch(1, {memory:"Open at nine"})).status).toBe(200);
+    memoryEnabled = enabled = allowed = true;
+    expect((await webhook()).status).toBe(200);
+    const { recentContext } = vi.mocked(generateReply).mock.calls[0][0];
+    expect(recentContext).toContain("Open at nine");
+    expect(recentContext).not.toContain("Closed Fridays");
+    expect(recentContext).not.toContain("Old opening time");
+  });
+  it("pages stored memories without skipping the first note on the next page", async () => {
+    notes = Array.from({length:102}, (_, i) => ({id:102-i, memory:"Note", enabled:true}));
+    const list = (query: string) => nativeFetch(base + "/api/agent/memories" + query, {headers:{"x-dashboard-token":"admin-test"}});
+    const first = await (await list("")).json();
+    expect(first.memories).toHaveLength(100);
+    expect(first.nextBefore).toBe(3);
+    const next = await (await list("?before=3")).json();
+    expect(next.memories.map((n: {id:number}) => n.id)).toEqual([2,1]);
+    expect(next.nextBefore).toBeNull();
   });
   it("authenticates dashboard sessions even when preference storage is down", async () => {
     failPreferences = true;

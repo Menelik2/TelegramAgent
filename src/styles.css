@@ -437,16 +437,18 @@ a { color: var(--brand-soft); }
   color: #70dcb0;
 }
 
+.memory-list { margin-top: 16px; padding: 18px 22px; }
+.memory-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
 .memory-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
   padding: 14px 0;
   border-bottom: 1px solid var(--border);
 }
 .memory-card:last-child { border-bottom: 0; }
 .memory-card b { font-size: 12px; text-transform: capitalize; }
-.memory-card p { font-size: 13px; color: #b0b5c3; margin: 4px 0; line-height: 1.5; }
+.memory-card p { white-space: pre-wrap; font-size: 14px; color: inherit; margin: 4px 0; line-height: 1.5; }
 
 .inbox-heading-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .inbox-toolbar {

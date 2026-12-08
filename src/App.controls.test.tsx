@@ -78,13 +78,18 @@ it("runs start, pause and emergency stop against the saved automation state", as
 
 it("saves and deletes a memory, changes a contact permission, and previews saved personality settings", async () => {
   sessionStorage.setItem("dashboardApiToken","valid");
-  let memory = "", allowed = false, tone = "";
+  let memory = "", memoryEnabled = true, allowed = false, tone = "";
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) : {};
     if (url.endsWith("/memories/1") && init?.method === "DELETE") memory = "";
+    if (url.endsWith("/memories/1") && init?.method === "PATCH") {
+      if (body.memory !== undefined) memory = body.memory;
+      if (body.enabled !== undefined) memoryEnabled = body.enabled;
+      return Response.json({changes:body});
+    }
     if (url.endsWith("/memories")) {
       if (init?.method === "POST") memory = body.memory;
-      return Response.json({ memories: memory ? [{id:1, category:"fact", memory}] : [] });
+      return Response.json({ memories: memory ? [{id:1, category:"fact", memory, enabled:memoryEnabled}] : [] });
     }
     if (url.endsWith("/contacts/42")) allowed = body.enabled;
     if (url.endsWith("/contacts")) return Response.json({contacts:[{senderId:"42", enabled:allowed}]});
@@ -98,10 +103,21 @@ it("saves and deletes a memory, changes a contact permission, and previews saved
   render(<App />);
   click("Memory");
   fireEvent.change(screen.getByPlaceholderText("Short fact the agent should remember"), {target:{value:"Office opens at nine"}});
+  await waitFor(() => expect(button("Save memory").disabled).toBe(false));
   click("Save memory");
   await screen.findByText("Office opens at nine");
+  click("Pause");
+  await screen.findByRole("button", {name:"Resume"});
+  expect(memoryEnabled).toBe(false);
+  click("Edit");
+  fireEvent.change(screen.getByRole("textbox", {name:"Edit memory"}), {target:{value:"Office opens at ten"}});
+  click("Save changes");
+  await screen.findByText("Office opens at ten");
+  click("Resume");
+  await screen.findByRole("button", {name:"Pause"});
+  expect(memoryEnabled).toBe(true);
   click("Delete");
-  await waitFor(() => expect(screen.queryByText("Office opens at nine")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("Office opens at ten")).toBeNull());
   click("Contacts");
   fireEvent.click(await screen.findByRole("button", {name:"Allow"}));
   await screen.findByRole("button", {name:"Pause"});

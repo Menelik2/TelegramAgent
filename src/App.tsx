@@ -1,3 +1,4 @@
+import MemoryPanel from "./MemoryPanel";
 import { voicePresets as tones } from "../server/voice-presets";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspaceInbox } from "./useWorkspaceInbox";
@@ -23,53 +24,6 @@ async function readJson(response: Response): Promise<Record<string, any>> {
 
 type Status = { ok: boolean; multiUser?: boolean; automationEnabled: boolean | null; telegramConfigured: boolean; aiConfigured: boolean; aiProvider?: string | null; storageConfigured?: boolean; mode: string; lastWebhookAt?: string | null; lastActivityAt?: string | null; appBaseUrl?: string | null; ownerIdsConfigured?: boolean; features?: { replyDelayMs?: { min: number; max: number }; quietHours?: { enabled: boolean; startHour?: number; endHour?: number; timezone?: string }; dailyReplyLimit?: number | null } };
 const nav = [{ label: "Overview", icon: Gauge }, { label: "Inbox", icon: MessageCircle }, { label: "Users", icon: Users }, { label: "AI personality", icon: Sparkles }, { label: "Contacts", icon: ContactRound }, { label: "Memory", icon: BrainCircuit }, { label: "Automation", icon: Zap }, { label: "Settings", icon: Settings2 }];
-
-function MemoryPanel({ apiRequest, readJson, flash }: { apiRequest: (path: string, init?: RequestInit) => Promise<Response>; readJson: (r: Response) => Promise<Record<string, any>>; flash: (m: string) => void }) {
-  const [items, setItems] = useState<Array<{ id: number; memory: string; category: string; createdAt?: string }>>([]);
-  const [draft, setDraft] = useState("");
-  const [adding, setAdding] = useState(false);
-  const [category, setCategory] = useState("preference");
-  const [loading, setLoading] = useState(true);
-  const load = () => {
-    setLoading(true);
-    return apiRequest("/api/agent/memories").then(async r => {
-      const d = await readJson(r);
-      if (!r.ok) throw new Error(d.error || "Failed");
-      setItems(d.memories || []);
-    }).catch(e => flash(e instanceof Error ? e.message : "Could not load memories")).finally(() => setLoading(false));
-  };
-  useEffect(() => { void load(); }, []);
-  const add = () => {
-    if (adding || draft.trim().length < 2) return;
-    setAdding(true);
-    apiRequest("/api/agent/memories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ memory: draft.trim(), category }) })
-      .then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Failed"); setDraft(""); flash("Memory saved."); return load(); })
-      .catch(e => flash(e instanceof Error ? e.message : "Save failed")).finally(() => setAdding(false));
-  };
-  return (
-    <div>
-      <div className="notice-card"><BrainCircuit size={18} /><div><b>Private memory for replies as you</b><p>Only facts you approve are used.</p></div></div>
-      <div className="panel settings-panel" style={{ maxWidth: "100%" }}>
-        <label className="field-label">Category</label>
-        <div className="choice-grid">{["preference", "fact", "style", "boundary"].map(c => (<button key={c} type="button" className={"choice " + (category === c ? "choice-selected" : "")} onClick={() => setCategory(c)}>{c}</button>))}</div>
-        <label className="field-label">Memory</label>
-        <textarea className="form-control" style={{ maxWidth: "100%", minHeight: 72 }} disabled={adding} maxLength={1000} value={draft} onChange={e => setDraft(e.target.value)} placeholder="Short fact the agent should remember" />
-        <button className="primary-button" style={{ marginTop: 16 }} onClick={add} disabled={adding || draft.trim().length < 2}>Save memory</button>
-      </div>
-      <div className="panel" style={{ marginTop: 16, padding: "18px 22px" }}>
-        <div className="section-head"><h3 style={{ margin: 0, fontSize: 14 }}>Saved memories</h3><button className="text-link" onClick={() => void load()}>Refresh</button></div>
-        {loading && <p className="helper-text">Loading…</p>}
-        {!loading && items.length === 0 && <p className="helper-text">No memories yet.</p>}
-        {items.map(m => (
-          <div className="memory-card" key={m.id}>
-            <div><b>{m.category || "preference"}</b><p>{m.memory}</p></div>
-            <button className="text-link" onClick={() => apiRequest("/api/agent/memories/" + m.id, { method: "DELETE" }).then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Failed"); flash("Deleted."); return load(); }).catch(e => flash(e instanceof Error ? e.message : "Delete failed"))}>Delete</button>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: string, init?: RequestInit) => Promise<Response>; readJson: (r: Response) => Promise<Record<string, any>>; flash: (m: string) => void }) {
   const languages = [
@@ -461,7 +415,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
         </div>
         : page === "Users" ? (dashboardToken ? <TenantUsersPanel apiRequest={apiRequest} /> : <p className="helper-text">Enter your dashboard token in Settings to view connected users.</p>)
         : page === "Contacts" ? <div><div className="page-heading"><h1>Contacts</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <ContactsPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
-        : page === "Memory" ? <div><div className="page-heading"><h1>Memory</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <MemoryPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
+        : page === "Memory" ? <div><div className="page-heading"><h1>Memory</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <MemoryPanel key={JSON.stringify([apiBase, dashboardToken])} apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
         : page === "AI personality" ? <div><div className="page-heading"><h1>AI personality</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <PersonalityPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
         : page === "Inbox" ? <div>
           {dashboardToken && multiUserInbox && (

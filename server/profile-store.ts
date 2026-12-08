@@ -41,15 +41,22 @@ export async function setContact(c: Pick<AgentContact, "senderId" | "enabled"> &
   const r = await request('agent_contacts?on_conflict=sender_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ sender_id: c.senderId, enabled: c.enabled, note: c.note?.slice(0, 200), updated_at: new Date().toISOString() }) });
   if (!r.ok) throw new Error('Contact permission could not be saved.');
 }
-export async function listMemories(): Promise<AgentMemory[]> {
+export async function listMemories(before?: number): Promise<AgentMemory[]> {
   if (!configured()) return [];
-  const r = await request('agent_memories?select=id,memory,category,enabled,created_at&order=created_at.desc&limit=100');
+  const r = await request(`agent_memories?select=id,memory,category,enabled,created_at&order=id.desc&limit=101${before === undefined ? '' : '&id=lt.' + before}`);
   if (!r.ok) throw new Error('AI memories could not be loaded.');
   return (await r.json() as any[]).map(x => ({ id: Number(x.id), memory: String(x.memory || ''), category: String(x.category || 'preference'), enabled: Boolean(x.enabled), createdAt: String(x.created_at || '') }));
 }
 export async function addMemory(memory: string, category = 'preference') {
   const r = await request('agent_memories', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ memory: memory.slice(0, 1000), category: category.slice(0, 64), enabled: true }) });
   if (!r.ok) throw new Error('AI memory could not be saved.');
+}
+export async function updateMemory(id: number, changes: Partial<Pick<AgentMemory, "memory" | "enabled">>): Promise<boolean> {
+  const r = await request(`agent_memories?id=eq.${id}&select=id`, {
+    method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(changes)
+  });
+  if (!r.ok) throw new Error('AI memory could not be updated.');
+  return (await r.json() as Array<{ id: number }>).length === 1;
 }
 export async function deleteMemory(id: number) {
   const r = await request(`agent_memories?id=eq.${id}`, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });

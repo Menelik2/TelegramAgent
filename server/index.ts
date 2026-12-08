@@ -8,7 +8,7 @@ import { rateLimit } from "./rate-limit.js";
 import { generateReply, isAiConfigured, AiQuotaError, getAiProviderLabel } from "./ai.js";
 import { getFeatureConfig, isInQuietHours, pickReplyDelayMs, sleep, isSameLocalDay, featureStatusSummary } from "./features.js";
 import { claimUpdate, clearStoredInboxHistory, getLastActivityAt, isPersistentStoreConfigured, listConversationMessages, listEvents, listInbox, getInboxConversation, recordEvent, recordMessage, releaseUpdate, getAiRuntimeSettings, saveAiRuntimeSettings, parseConversationId, listDashboardOwnerIds, addDashboardOwnerId, removeDashboardOwnerId } from "./store.js";
-import { addMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact } from "./profile-store.js";
+import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact } from "./profile-store.js";
 
 import { multiUserEnabled, tenantWebhook } from "./tenant-agent.js";
 import { registerAdminInboxRoutes } from "./admin-inbox.js";
@@ -315,8 +315,14 @@ app.put("/api/agent/contacts/:senderId", async (req, res) => {
     return res.json({ ok: true, senderId, enabled: req.body.enabled });
   } catch (error) { return res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Could not save contact permission." }); }
 });
-app.get("/api/agent/memories", async (_req, res) => {
-  try { return res.json({ ok: true, persistent: isProfileStoreConfigured(), memories: await listMemories() }); }
+app.get("/api/agent/memories", async (req, res) => {
+  const before = req.query.before === undefined ? undefined : Number(req.query.before);
+  if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) return res.status(400).json({ ok: false, error: "Invalid memory cursor." });
+  try {
+    const rows = await listMemories(before);
+    const memories = rows.slice(0, 100);
+    return res.json({ ok: true, persistent: isProfileStoreConfigured(), memories, nextBefore: rows.length > 100 ? memories[99].id : null });
+  }
   catch { return res.status(503).json({ ok: false, error: "Could not load AI memories." }); }
 });
 app.post("/api/agent/memories", async (req, res) => {
@@ -325,6 +331,27 @@ app.post("/api/agent/memories", async (req, res) => {
   if (memory.length < 2) return res.status(400).json({ ok: false, error: "Enter a memory of at least 2 characters." });
   try { await addMemory(memory, category); await logEvent("memory_added", "Owner added an AI memory."); return res.json({ ok: true }); }
   catch (error) { return res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Could not save memory." }); }
+});
+app.patch("/api/agent/memories/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) return res.status(400).json({ ok: false, error: "Invalid memory ID." });
+  const { memory, enabled } = req.body || {};
+  const changes: { memory?: string; enabled?: boolean } = {};
+  if (memory !== undefined) {
+    if (typeof memory !== "string" || memory.trim().length > 1000 || safeText(memory, 1000).length < 2) {
+      return res.status(400).json({ ok: false, error: "Enter a memory between 2 and 1000 characters." });
+    }
+    changes.memory = safeText(memory, 1000);
+  }
+  if (enabled !== undefined) {
+    if (typeof enabled !== "boolean") return res.status(400).json({ ok: false, error: "Invalid memory status." });
+    changes.enabled = enabled;
+  }
+  if (!Object.keys(changes).length) return res.status(400).json({ ok: false, error: "No memory changes supplied." });
+  try {
+    if (!await updateMemory(id, changes)) return res.status(404).json({ ok: false, error: "This memory no longer exists. Refresh the list." });
+    return res.json({ ok: true, changes });
+  } catch { return res.status(503).json({ ok: false, error: "Could not update memory." }); }
 });
 app.delete("/api/agent/memories/:id", async (req, res) => {
   const id = Number(req.params.id);

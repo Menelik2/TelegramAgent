@@ -272,7 +272,7 @@ function mapConversationRow(row: Record<string, unknown>): InboxConversation {
 }
 
 /** Only profile metadata from workspace conversations is used to label existing contacts. */
-export async function storedContactLabels(senderIds: string[]): Promise<Map<string, string>> {
+export async function storedContactUsernames(senderIds: string[]): Promise<Map<string, string>> {
   const labels = new Map<string, string>();
   const ids = senderIds.filter(id => /^[1-9][0-9]{0,21}$/.test(id));
   for (let i = 0; i < ids.length; i += 50) {
@@ -280,15 +280,14 @@ export async function storedContactLabels(senderIds: string[]): Promise<Map<stri
     const filter = batch.join(",");
     for (let offset = 0; ; offset += 500) {
       const response = await supabaseRequest(
-        `agent_inbox?select=business_connection_id,chat_id,sender_id,sender_name,username&or=(sender_id.in.(${filter}),chat_id.in.(${filter}))&order=last_message_at.desc,business_connection_id.asc,chat_id.asc&limit=500&offset=${offset}`
+        `agent_inbox?select=business_connection_id,chat_id,sender_id,username&or=(sender_id.in.(${filter}),chat_id.in.(${filter}))&order=last_message_at.desc,business_connection_id.asc,chat_id.asc&limit=500&offset=${offset}`
       );
       if (!response.ok) break;
       const rows = await response.json() as Array<Record<string, unknown>>;
       for (const row of rows) {
-        const { senderId, username, senderName, chatId } = mapConversationRow(row);
+        const { senderId, username } = mapConversationRow(row);
         if (!batch.includes(senderId) || labels.has(senderId)) continue;
         if (username) labels.set(senderId, "@" + username);
-        else if (senderName && senderName !== senderId && senderName !== chatId) labels.set(senderId, senderName);
       }
       if (rows.length < 500 || batch.every(id => labels.has(id))) break;
     }

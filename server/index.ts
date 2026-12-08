@@ -7,7 +7,7 @@ import { groupSenderScope, isGroupAddressedToBot, stripBotMention } from "./tele
 import { rateLimit } from "./rate-limit.js";
 import { generateReply, isAiConfigured, AiQuotaError, getAiProviderLabel } from "./ai.js";
 import { getFeatureConfig, isInQuietHours, pickReplyDelayMs, sleep, isSameLocalDay, featureStatusSummary } from "./features.js";
-import { claimUpdate, clearStoredInboxHistory, getLastActivityAt, isPersistentStoreConfigured, listConversationMessages, listEvents, listInbox, storedContactLabels, getInboxConversation, recordEvent, recordMessage, releaseUpdate, getAiRuntimeSettings, saveAiRuntimeSettings, parseConversationId, listDashboardOwnerIds, addDashboardOwnerId, removeDashboardOwnerId } from "./store.js";
+import { claimUpdate, clearStoredInboxHistory, getLastActivityAt, isPersistentStoreConfigured, listConversationMessages, listEvents, listInbox, storedContactUsernames, getInboxConversation, recordEvent, recordMessage, releaseUpdate, getAiRuntimeSettings, saveAiRuntimeSettings, parseConversationId, listDashboardOwnerIds, addDashboardOwnerId, removeDashboardOwnerId } from "./store.js";
 import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact } from "./profile-store.js";
 
 import { multiUserEnabled, tenantWebhook } from "./tenant-agent.js";
@@ -305,9 +305,9 @@ app.get("/api/agent/contacts", async (req, res) => {
     const contacts = await listContacts();
     if (req.query.labels !== "1") return res.json({ ok: true, contacts });
     const ids = contacts.map(c => c.senderId);
-    const live = await telegramProfileLabels(ids);
-    const stored = await storedContactLabels(ids.filter(id => !live.has(id))).catch(() => new Map<string, string>());
-    return res.json({ ok: true, contacts: contacts.map(c => ({ ...c, label: live.get(c.senderId) ?? stored.get(c.senderId) ?? null })) });
+    const live = await telegramProfileLabels(ids, { fallback: "id" });
+    const stored = await storedContactUsernames(ids.filter(id => !live.has(id))).catch(() => new Map<string, string>());
+    return res.json({ ok: true, contacts: contacts.map(c => ({ ...c, label: live.get(c.senderId) ?? stored.get(c.senderId) ?? c.senderId })) });
   } catch { return res.status(503).json({ ok: false, error: "Could not load contact permissions." }); }
 });
 app.put("/api/agent/contacts/:senderId", async (req, res) => {
@@ -399,7 +399,7 @@ app.get("/api/agent/tenant-users", async (req, res) => {
       if (connection.enabled && connection.can_reply) current.ready++;
       counts.set(connection.owner_id, current);
     }
-    const labels = await telegramProfileLabels(page.filter(user => user.admin_inbox_access).map(user => user.owner_id), profileConnections);
+    const labels = await telegramProfileLabels(page.filter(user => user.admin_inbox_access).map(user => user.owner_id), { connections: profileConnections });
     return res.json({ ok: true, enabled: true, users: page.map(user => ({
       ownerId: user.owner_id, ownerLabel: labels.get(user.owner_id) ?? null, automationEnabled: user.enabled, consentGiven: Boolean(user.consent_at),
       adminInboxAccess: user.admin_inbox_access === true,

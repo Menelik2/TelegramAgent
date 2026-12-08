@@ -92,7 +92,7 @@ it("saves and deletes a memory, changes a contact permission, and previews saved
       return Response.json({ memories: memory ? [{id:1, category:"fact", memory, enabled:memoryEnabled}] : [] });
     }
     if (url.endsWith("/contacts/42")) allowed = body.enabled;
-    if (url.endsWith("/contacts?labels=1")) return Response.json({contacts:[{senderId:"42", label:"@office_contact", enabled:allowed}]});
+    if (url.endsWith("/contacts?labels=1")) return Response.json({contacts:[{senderId:"42", label:"@office_contact", enabled:allowed}, {senderId:"43", label:null, enabled:true}]});
     if (url.endsWith("/preferences")) {
       if (init?.method === "PUT") tone = body.tone;
       return Response.json({preferences:{tone}});
@@ -120,9 +120,10 @@ it("saves and deletes a memory, changes a contact permission, and previews saved
   await waitFor(() => expect(screen.queryByText("Office opens at ten")).toBeNull());
   click("Contacts");
   await screen.findByText("@office_contact");
-  expect(screen.queryByText(/Telegram ID 42/)).toBeNull();
+  expect(screen.getByText("43")).toBeTruthy();
+  expect(screen.queryByText("42")).toBeNull();
   fireEvent.click(await screen.findByRole("button", {name:"Allow"}));
-  await screen.findByRole("button", {name:"Pause"});
+  await waitFor(() => expect(screen.queryByRole("button", {name:"Allow"})).toBeNull());
   expect(allowed).toBe(true);
   click("AI personality");
   await waitFor(() => expect(button("Save personality").disabled).toBe(false));

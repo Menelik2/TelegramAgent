@@ -54,6 +54,7 @@ beforeAll(async () => {
         const {chat_id} = JSON.parse(String(init.body));
         if (chat_id === "43") return json({ok:true,result:{id:43,first_name:"Current",username:"current_handle"}});
         if (chat_id === "44") return json({ok:true,result:{id:44,first_name:"Sam",last_name:"Day"}});
+        if (chat_id === "47") return json({ok:true,result:{id:47,active_usernames:["active_handle"]}});
         return json({ok:false},403);
       }
       if (url.pathname.endsWith("getBusinessConnection")) return json({ ok: true, result: business });
@@ -66,7 +67,7 @@ beforeAll(async () => {
     if (url.hostname !== "storage.test") throw new Error("Unexpected network call");
     if (failStorage) return json({}, 503);
     const resource = url.pathname.replace("/rest/v1/", "");
-    if (resource === "agent_contacts") return json(["42","43","44","45"].map(sender_id => ({sender_id, enabled:true})));
+    if (resource === "agent_contacts") return json(["42","43","44","45","46","47"].map(sender_id => ({sender_id, enabled:true})));
     if (resource === "agent_events") return json([]);
     if (resource === "agent_owner_ids") return json([]);
     if (resource === "rpc/clear_agent_message_history") {
@@ -117,16 +118,18 @@ afterAll(async () => {
   vi.unstubAllGlobals(); vi.unstubAllEnvs();
 });
 
-it("labels workspace contacts from Telegram or stored workspace profiles, keeping unknown identities unnamed", async () => {
+it("labels workspace contacts from Telegram or stored workspace profiles, falling back to IDs when a username is missing", async () => {
   await store.recordMessage(message());
   await store.recordMessage({...message("business-a","45"), senderId:"1", username:"owner_name", direction:"outgoing"});
+  await store.recordMessage({...message("direct","44"), senderId:"44", username:"old_handle"});
+  await store.recordMessage({...message("direct","46"), senderId:"46", username:""});
   const plain = await (await request("/api/agent/contacts")).json();
   expect(plain.contacts[0]).not.toHaveProperty("label");
   const response = await request("/api/agent/contacts?labels=1");
   expect(response.status).toBe(200);
   const {contacts} = await response.json();
   expect(contacts.map((c: {senderId:string;label:string|null}) => [c.senderId,c.label])).toEqual([
-    ["42","@private_handle"], ["43","@current_handle"], ["44","Sam Day"], ["45",null]
+    ["42","@private_handle"], ["43","@current_handle"], ["44","44"], ["45","45"], ["46","46"], ["47","@active_handle"]
   ]);
   expect(sent).toEqual([]);
 });

@@ -291,6 +291,7 @@ export function useTenantInbox(auth: string, active: boolean) {
     [request, scope],
   );
   const select = (c: TenantConversation | null) => {
+    setNotice("");
     ++scope.historySeq;
     // Keep only the destination here; cleanup can erase preview text in one place.
     scope.selected = c && {
@@ -367,10 +368,11 @@ export function useTenantInbox(auth: string, active: boolean) {
       if (!scope.alive) return;
       if (!result.sent) throw new Error("Delivery was not confirmed.");
       setDrafts((old) => (old[key] === text ? { ...old, [key]: "" } : old));
+      const recipient = destination.contact_label || `chat ${destination.chat_id}`;
       setNotice(
         result.stored
-          ? `Reply sent to chat ${destination.chat_id}.`
-          : `Reply sent to chat ${destination.chat_id}; the database copy could not be saved. Do not resend.`,
+          ? `Reply sent to ${recipient}.`
+          : `Reply sent to ${recipient}; the database copy could not be saved. Do not resend.`,
       );
       if (
         result.message &&
@@ -528,6 +530,7 @@ export function useTenantInbox(auth: string, active: boolean) {
     listError,
     historyError,
     notice,
+    dismissNotice: () => setNotice(""),
     nextOffset,
     nextBefore,
     loadMore: () => nextOffset !== null && loadList(nextOffset),

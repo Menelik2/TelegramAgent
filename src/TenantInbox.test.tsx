@@ -215,6 +215,13 @@ it("shows the Telegram username in the conversation list and thread heading", as
   fireEvent.click(await screen.findByRole("button", { name: "Open @telegram_contact, connection c1" }));
   expect(await screen.findByRole("heading", { name: "@telegram_contact" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "Chat 42" })).toBeNull();
+  await screen.findByText("First message");
+  fireEvent.change(composer(), { target: { value: "See you soon" } });
+  fireEvent.click(send());
+  await screen.findByText("Reply sent to @telegram_contact.");
+  fireEvent.click(screen.getByRole("button", {name:"Dismiss inbox notice"}));
+  expect(screen.queryByText("Reply sent to @telegram_contact.")).toBeNull();
+  expect(screen.getByText("See you soon")).toBeTruthy();
 });
 
 it("loads the AI draft into the composer without sending it", async () => {
@@ -253,6 +260,16 @@ describe("user inbox workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause AI" }));
     await screen.findByRole("button", { name: "Allow AI" });
     expect(composer().disabled).toBe(false);
+  });
+  it("shows when automatic delivery is waiting for Telegram reply access", async () => {
+    revoked = true;
+    conversations[0].ai_allowed = true;
+    conversations[0].auto_send = true;
+    await open();
+    expect(screen.getByText("AI waiting for reply access")).toBeTruthy();
+    expect(screen.queryByText("Sending automatically")).toBeNull();
+    expect(composer().disabled).toBe(true);
+    expect((screen.getByRole("button", {name:"Switch to drafts"}) as HTMLButtonElement).disabled).toBe(false);
   });
   it("switches a selected chat between drafts and automatic delivery", async () => {
     await open();

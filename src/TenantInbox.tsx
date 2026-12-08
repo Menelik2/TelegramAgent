@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Trash2,
+  X,
   MessageCircle,
 } from "lucide-react";
 import {
@@ -28,6 +29,8 @@ type Props = {
   onSettings(): void;
   statusUnavailable: boolean;
   onRefreshConnections(): Promise<void>;
+  bulkNotice?: string;
+  dismissBulkNotice?(): void;
   onAllowAllEligible(): Promise<void>;
   manualInboxEnabled: boolean;
   onEnableManualInbox(): Promise<void>;
@@ -55,6 +58,8 @@ export default function TenantInbox({
   statusUnavailable,
   onRefreshConnections,
   onAllowAllEligible,
+  bulkNotice,
+  dismissBulkNotice,
   manualInboxEnabled,
   onEnableManualInbox,
 }: Props) {
@@ -162,17 +167,22 @@ export default function TenantInbox({
           {statusUnavailable
             ? "Check AI draft status"
             : enabled
-              ? "AI drafts enabled · Settings"
-              : "AI drafts paused · Settings"}
+              ? "AI on · Settings"
+              : "AI paused · Settings"}
         </button>
       </div>
       {inbox.notice && (
         <div className="tenant-notice" role="status">
-          {inbox.notice}
+          <span>{inbox.notice}</span>
+          <button className="tenant-dismiss" aria-label="Dismiss inbox notice" onClick={inbox.dismissNotice}><X size={16} /></button>
         </div>
       )}
       <div className={`tenant-inbox-layout ${selected ? "has-selection" : ""}`}>
         <aside className="tenant-chat-list" aria-label="Conversations">
+          {bulkNotice && <div className="tenant-notice tenant-bulk-result" role="status">
+            <span>{bulkNotice}</span>
+            <button className="tenant-dismiss" aria-label="Dismiss bulk result" onClick={dismissBulkNotice}><X size={16} /></button>
+          </div>}
           <div className="tenant-list-tools">
             <div className="tenant-row">
               <h2>Conversations</h2>
@@ -351,7 +361,7 @@ export default function TenantInbox({
                 <div>
                   <h2>{chatTitle(selected)}</h2>
                   <p>
-                    Connection <span>{selected.connection_id}</span>
+                    <span title={selected.connection_id}>Connection {selected.connection_id}</span>
                   </p>
                 </div>
                 <span
@@ -361,58 +371,59 @@ export default function TenantInbox({
                 </span>
               </header>
               <div className="tenant-chat-mode">
-                <span>
-                  {selected.ai_allowed == null
+                <strong className="tenant-mode-label">
+                  {statusUnavailable ? "AI status unavailable" : selected.ai_allowed == null
                     ? "Per-chat AI setup pending"
                     : selected.ai_allowed
                       ? enabled
-                        ? (selected.auto_send ? "Sending automatically" : "AI allowed")
+                        ? (!replyAllowed ? "AI waiting for reply access" : selected.auto_send ? "Sending automatically" : "Drafts only")
                         : "AI allowed · account paused"
                       : "Manual replies"}
-                </span>
-                {selected.ai_allowed && !enabled && (
-                  <button
-                    className="tenant-secondary"
-                    disabled={activating}
-                    onClick={() => setConfirmActivation(true)}
-                  >
-                    Resume AI
-                  </button>
-                )}
-                {selected.ai_allowed != null && (
-                  <button
-                    className="tenant-secondary"
-                    disabled={
-                      clearing ||
-                      inbox.changingMode !== null ||
-                      activating
-                    }
-                    onClick={() => {
-                      if (!selected.ai_allowed && (!enabled || !consentGranted || !replyAllowed))
-                        setConfirmActivation(true);
-                      else void inbox.setChatAi(!selected.ai_allowed);
-                    }}
-                  >
-                    {inbox.changingMode === key
-                      ? "Saving…"
-                      : selected.ai_allowed
-                        ? "Pause AI"
-                        : "Allow AI"}
-                  </button>
-                )}
-              </div>
-              {enabled && selected.ai_allowed && (
-                <div className="tenant-chat-mode">
-                  <div>
-                    <b>{selected.auto_send ? "Automatic replies" : "Reply delivery"}</b>
-                    <p>{selected.auto_send === null ? "Automatic sending needs the latest database update from your administrator." : "Automatic mode sends new replies to this chat and uses recent replies you send from this dashboard as writing examples."}</p>
-                  </div>
-                  <button className="tenant-secondary"
-                    disabled={selected.auto_send === null || clearing || inbox.changingMode !== null || (!selected.auto_send && (!replyAllowed || statusUnavailable))}
-                    onClick={() => void inbox.setChatAi(true, selected, !selected.auto_send)}>
-                    {selected.auto_send ? "Switch to drafts" : "Send automatically"}
-                  </button>
+                </strong>
+                <div className="tenant-mode-actions">
+                  {selected.ai_allowed && !enabled && (
+                    <button
+                      className="tenant-secondary"
+                      disabled={activating}
+                      onClick={() => setConfirmActivation(true)}
+                    >
+                      Resume AI
+                    </button>
+                  )}
+                  {selected.ai_allowed != null && (
+                    <button
+                      className="tenant-secondary"
+                      disabled={
+                        clearing ||
+                        inbox.changingMode !== null ||
+                        activating
+                      }
+                      onClick={() => {
+                        if (!selected.ai_allowed && (!enabled || !consentGranted || !replyAllowed))
+                          setConfirmActivation(true);
+                        else void inbox.setChatAi(!selected.ai_allowed);
+                      }}
+                    >
+                      {inbox.changingMode === key
+                        ? "Saving…"
+                        : selected.ai_allowed
+                          ? "Pause AI"
+                          : "Allow AI"}
+                    </button>
+                  )}
+                  {enabled && selected.ai_allowed && (
+                    <button className="tenant-secondary"
+                      disabled={selected.auto_send === null || clearing || activating || inbox.changingMode !== null || (!selected.auto_send && (!replyAllowed || statusUnavailable))}
+                      onClick={() => void inbox.setChatAi(true, selected, !selected.auto_send)}>
+                      {selected.auto_send ? "Switch to drafts" : "Send automatically"}
+                    </button>
+                  )}
                 </div>
+              </div>
+              {enabled && selected.ai_allowed && !selected.auto_send && (
+                <p className="tenant-mode-help">{selected.auto_send === null
+                  ? "Auto-send needs a database update from your administrator."
+                  : "Auto-send uses recent dashboard replies in this chat as writing examples."}</p>
               )}
               {confirmActivation && (
                 <section
@@ -619,7 +630,7 @@ export default function TenantInbox({
                 />
                 <div className="tenant-composer-footer">
                   <small>
-                    Desktop: Enter to send · Shift + Enter for a new line{" "}
+                    <span className="tenant-key-hint">Enter to send · Shift + Enter for a new line</span>{" "}
                     <span>{draft.length}/4096</span>
                   </small>
                   <button
@@ -633,7 +644,7 @@ export default function TenantInbox({
                     }
                   >
                     <Send size={16} />
-                    {sending ? "Sending…" : "Send reply"}
+                    <span>{sending ? "Sending…" : "Send reply"}</span>
                   </button>
                 </div>
               </form>

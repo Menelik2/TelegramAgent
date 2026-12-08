@@ -1,7 +1,7 @@
 import { voicePresets } from "../server/voice-presets";
 import { useCallback, useEffect, useRef, useState } from "react";
 import "./tenant.css";
-import { Bot, Inbox, Settings, Activity, ShieldCheck } from "lucide-react";
+import { Bot, Inbox, Settings, Activity, ShieldCheck, X } from "lucide-react";
 import TenantInbox from "./TenantInbox";
 import { useTenantInbox, type TenantConversation } from "./useTenantInbox";
 
@@ -33,6 +33,7 @@ export default function TenantApp() {
     [consent, setConsent] = useState(false);
   const [page, setPage] = useState<"inbox" | "settings" | "activity">("inbox");
   const inbox = useTenantInbox(profile ? auth : "", page === "inbox");
+  const [bulkNotice, setBulkNotice] = useState("");
   const [confirmAdminAccess, setConfirmAdminAccess] = useState(false);
   const [statusError, setStatusError] = useState("");
   const [ownKey, setOwnKey] = useState(""),
@@ -208,8 +209,11 @@ export default function TenantApp() {
   const allowAllEligibleChats = async () => {
     if (!window.confirm("Allow AI for all your existing chats where Telegram grants reply permission? This will not affect other users or chats without reply access.")) return;
     await act(async () => {
+      setBulkNotice("");
       const result = await api("/inbox/ai/bulk", "PUT", { confirm: "ALLOW_AI_FOR_MY_ELIGIBLE_CHATS" });
-      setNotice(`AI enabled for ${result.enabled} additional chats. ${result.skipped} chats skipped; ${result.verifiedConnections} connections verified.`);
+      const updated = result.enabled === 0 ? "No new chats enabled." : `AI enabled for ${result.enabled} ${result.enabled === 1 ? "chat" : "chats"}.`;
+      const skipped = result.skipped ? ` ${result.skipped} ${result.skipped === 1 ? "chat was" : "chats were"} skipped. Check reply access in Telegram Business settings.` : "";
+      setBulkNotice(updated + skipped);
       await inbox.refresh();
     });
   };
@@ -332,14 +336,15 @@ export default function TenantApp() {
                 : profile.draftStorageReady === false
                   ? "Drafts unavailable"
                   : profile.account.enabled
-                    ? "AI drafts on"
+                    ? "AI on"
                     : "Paused"}
           </span>
         </header>
         <div className="tenant-content">
           {notice && (
             <div className="tenant-notice" role="status">
-              {notice}
+              <span>{notice}</span>
+              {profile && <button className="tenant-dismiss" aria-label="Dismiss workspace notice" onClick={() => setNotice("")}><X size={16} /></button>}
             </div>
           )}
           {statusError && (
@@ -377,6 +382,8 @@ export default function TenantApp() {
                   onEnableManualInbox={enableManualInbox}
                   onRefreshConnections={refreshConnections}
                   onAllowAllEligible={allowAllEligibleChats}
+                  bulkNotice={bulkNotice}
+                  dismissBulkNotice={() => setBulkNotice("")}
                   onSettings={() => setPage("settings")}
                 />
               </div>

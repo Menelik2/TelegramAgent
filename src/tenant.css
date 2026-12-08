@@ -970,7 +970,7 @@
   .tenant-thread-open {
     display: flex;
     flex-direction: column;
-    height: 100dvh;
+    height: var(--tg-viewport-height, 100dvh);
     min-height: 0;
   }
   .tenant-thread-open .tenant-sidebar {
@@ -987,22 +987,11 @@
   }
   .tenant-thread-open .tenant-content {
     width: 100%;
-    padding: 10px 8px max(8px, env(safe-area-inset-bottom));
+    padding: 0 0 env(safe-area-inset-bottom);
     margin: 0 auto;
   }
-  .tenant-thread-open .tenant-topbar {
-    height: 42px;
-    flex-shrink: 0;
-  }
-  .tenant-thread-open .tenant-page-heading {
-    align-items: center;
-    margin: 0 4px 7px;
-  }
-  .tenant-thread-open .tenant-page-heading h1 {
-    font-size: 19px;
-    margin: 0;
-  }
-  .tenant-thread-open .tenant-page-heading p,
+  .tenant-thread-open .tenant-topbar,
+  .tenant-thread-open .tenant-page-heading,
   .tenant-thread-open .tenant-inbox-summary {
     display: none;
   }
@@ -1011,6 +1000,8 @@
     height: auto;
     min-height: 0;
     max-height: none;
+    border: 0;
+    border-radius: 0;
   }
   .tenant-thread-open .tenant-notice {
     margin-bottom: 7px;
@@ -1091,4 +1082,36 @@
 }
 .tenant-voice-presets button[aria-pressed="true"] {
   box-shadow: inset 0 0 0 2px currentColor;
+}
+
+.tenant-mode-label { color: #354460; font-weight: 600; }
+.tenant-mode-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.tenant-mode-actions button { white-space: nowrap; }
+.tenant-app .tenant-mode-help { margin: 0; padding: 6px 16px; font-size: 12px; background: white; }
+.tenant-notice[role="status"] { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tenant-app .tenant-dismiss { padding: 6px; flex: none; color: #465775; background: transparent; }
+.tenant-notice.tenant-bulk-result { margin: 8px; }
+.tenant-app .tenant-key-hint { margin-left: 0; }
+@media (max-width: 760px) {
+  .tenant-thread-open .tenant-thread-header { min-height: 56px; }
+  .tenant-thread-header > div { overflow: hidden; }
+  .tenant-thread-header p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tenant-chat-mode { flex-wrap: wrap; padding: 6px 10px; }
+  .tenant-mode-actions { margin-left: auto; }
+  .tenant-chat-mode .tenant-secondary { min-height: 36px; padding: 6px 10px; }
+  .tenant-thread-open .tenant-composer {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 6px 8px;
+    padding: 9px 10px; max-height: 42%; overflow-y: auto;
+  }
+  .tenant-composer > * { grid-column: 1 / -1; }
+  .tenant-thread-open .tenant-composer label { margin: 0; }
+  .tenant-thread-open .tenant-composer textarea {
+    grid-column: 1; min-height: 44px; height: 44px; max-height: none; resize: none;
+  }
+  .tenant-composer-footer { grid-column: 2; margin: 0; }
+  .tenant-composer-footer small { display: none; }
+  .tenant-app .tenant-composer-footer button { width: 44px; height: 44px; justify-content: center; padding: 0; }
+  .tenant-composer-footer button span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
 }

@@ -20,6 +20,7 @@ const webhook = (secret = "test-secret") => nativeFetch(base + "/api/telegram/we
 beforeAll(async () => {
   vi.stubEnv("VERCEL", "1"); vi.stubEnv("MULTI_USER_ENABLED", "false");
   vi.stubEnv("SUPABASE_URL", "https://storage.test"); vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "test-service-key");
+  vi.stubEnv("DASHBOARD_API_TOKEN", "admin-test");
   vi.stubEnv("TELEGRAM_WEBHOOK_SECRET", "test-secret"); vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-token");
   vi.stubEnv("TELEGRAM_ALLOWED_USER_IDS", "42"); vi.stubEnv("REPLY_DELAY_MS_MIN", "0"); vi.stubEnv("REPLY_DELAY_MS_MAX", "0");
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -77,6 +78,26 @@ describe("legacy webhook retry recovery", () => {
     expect(input.incomingText).toBe("Hello");
     expect(input.recentContext).toContain("No earlier conversation history is available");
     expect(input.recentContext?.includes("Prefers morning calls")).toBe(useMemory);
+  });
+  it("authenticates dashboard sessions even when preference storage is down", async () => {
+    failPreferences = true;
+    expect((await nativeFetch(base + "/api/agent/session")).status).toBe(401);
+    const session = await nativeFetch(base + "/api/agent/session", {headers: {"x-dashboard-token": "admin-test"}});
+    expect(await session.json()).toEqual({authenticated: true});
+    expect((await (await nativeFetch(base + "/api/status")).json()).automationEnabled).toBeNull();
+  });
+  it("changes permission without writing a blank contact note", async () => {
+    const response = await nativeFetch(base + "/api/agent/contacts/42", {
+      method: "PUT", headers: {"x-dashboard-token":"admin-test","content-type":"application/json"},
+      body: JSON.stringify({enabled:true})
+    });
+    expect(response.status).toBe(200);
+    const write = [...vi.mocked(fetch).mock.calls].reverse().find(([url, init]) =>
+      String(url).includes("agent_contacts?on_conflict") && init?.method === "POST"
+    );
+    const saved = JSON.parse(String(write?.[1]?.body));
+    expect(saved.enabled).toBe(true);
+    expect(saved).not.toHaveProperty("note");
   });
   it("recovers from an outage after saving the incoming copy, without a duplicate-insert 503 loop", async () => {
     failPreferences = true;

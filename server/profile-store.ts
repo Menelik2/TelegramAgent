@@ -37,8 +37,8 @@ export async function listContacts(): Promise<AgentContact[]> {
   if (!r.ok) throw new Error('Contact permissions could not be loaded.');
   return (await r.json() as any[]).map(x => ({ senderId: String(x.sender_id), enabled: Boolean(x.enabled), note: String(x.note || ''), updatedAt: String(x.updated_at) }));
 }
-export async function setContact(c: AgentContact): Promise<void> {
-  const r = await request('agent_contacts?on_conflict=sender_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ sender_id: c.senderId, enabled: c.enabled, note: (c.note || '').slice(0, 200), updated_at: new Date().toISOString() }) });
+export async function setContact(c: Pick<AgentContact, "senderId" | "enabled"> & { note?: string }): Promise<void> {
+  const r = await request('agent_contacts?on_conflict=sender_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ sender_id: c.senderId, enabled: c.enabled, note: c.note?.slice(0, 200), updated_at: new Date().toISOString() }) });
   if (!r.ok) throw new Error('Contact permission could not be saved.');
 }
 export async function listMemories(): Promise<AgentMemory[]> {

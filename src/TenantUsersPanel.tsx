@@ -112,6 +112,12 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
     setSupportError("");
   };
 
+  useEffect(() => {
+    if (viewOwner && !users.some(user => user.ownerId === viewOwner && user.adminInboxAccess)) {
+      closeSupport();
+    }
+  }, [users, viewOwner]);
+
   const load = async (nextOffset = 0) => {
     setLoading(true);
     setError("");

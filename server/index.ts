@@ -68,7 +68,7 @@ async function logEvent(kind: string, detail: string, values: { updateId?: strin
 
 app.get("/api/health", (_req, res) => res.json({ ok: true, service: "telegram-agent-api", time: new Date().toISOString() }));
 app.get("/api/status", async (_req, res) => {
-  let enabled = false;
+  let enabled: boolean | null = null;
   let lastActivityAt: string | null = null;
   try { enabled = await getAutomationEnabled(); } catch { /* */ }
   try { lastActivityAt = await getLastActivityAt(); } catch { /* */ }
@@ -90,6 +90,7 @@ app.get("/api/status", async (_req, res) => {
   });
 });
 app.use("/api/agent", requireDashboardAuth);
+app.get("/api/agent/session", (_req, res) => res.set("Cache-Control", "no-store").json({ authenticated: true }));
 app.get("/api/agent/owner-ids", async (_req, res) => {
   try {
     const ids = await getOwnerUserIds();
@@ -180,13 +181,22 @@ app.get("/api/agent/telegram/webhook-info", async (_req, res) => {
   }
 });
 
+async function allowedContactCount(): Promise<number> {
+  const allowed = new Set(allowlist);
+  if (isProfileStoreConfigured()) {
+    for (const contact of await listContacts()) {
+      if (contact.enabled) allowed.add(contact.senderId);
+      else allowed.delete(contact.senderId);
+    }
+  }
+  return allowed.size;
+}
 app.get("/api/agent/settings", async (_req, res) => {
   try {
     const enabled = await getAutomationEnabled();
-    const savedContacts = isProfileStoreConfigured() ? await listContacts() : [];
     return res.json({
       automationEnabled: enabled, mode: "explicit-allowlist",
-      allowedContactCount: savedContacts.length ? savedContacts.filter(contact => contact.enabled).length : allowlist.size,
+      allowedContactCount: await allowedContactCount(),
       persistentStorage: isPersistentStoreConfigured()
     });
   } catch {
@@ -298,7 +308,7 @@ app.put("/api/agent/contacts/:senderId", async (req, res) => {
   if (!/^\d{1,22}$/.test(senderId)) return res.status(400).json({ ok: false, error: "Use the numeric Telegram sender ID." });
   if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ ok: false, error: "enabled must be true or false." });
   try {
-    await setContact({ senderId, enabled: req.body.enabled, note: safeText(req.body?.note, 200) });
+    await setContact({ senderId, enabled: req.body.enabled, note: req.body?.note === undefined ? undefined : safeText(req.body.note, 200) });
     if (req.body.enabled) allowlist.add(senderId); else allowlist.delete(senderId);
     await logEvent("contact_permission_changed", req.body.enabled ? "Contact explicitly allowed." : "Contact set to manual-only.", { senderId });
     return res.json({ ok: true, senderId, enabled: req.body.enabled });
@@ -442,11 +452,9 @@ app.post("/api/agent/resume", async (_req, res) => {
   if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_WEBHOOK_SECRET || !isAiConfigured()) {
     return res.status(409).json({ ok: false, error: "Configure Telegram and AI credentials before enabling automation." });
   }
-  let hasAllowedContacts = allowlist.size > 0;
-  if (!hasAllowedContacts && isProfileStoreConfigured()) {
-    try { hasAllowedContacts = (await listContacts()).some(contact => contact.enabled); }
-    catch { return res.status(503).json({ ok: false, error: "Could not verify contact permissions." }); }
-  }
+  let hasAllowedContacts: boolean;
+  try { hasAllowedContacts = (await allowedContactCount()) > 0; }
+  catch { return res.status(503).json({ ok: false, error: "Could not verify contact permissions." }); }
   if (!hasAllowedContacts) return res.status(409).json({ ok: false, error: "Allow at least one contact in Inbox before enabling replies." });
   try {
     await setAutomationEnabled(true);

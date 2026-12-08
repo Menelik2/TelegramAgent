@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkspaceInbox } from "./useWorkspaceInbox";
 import WebhookPanel from "./WebhookPanel";
 import TenantUsersPanel from "./TenantUsersPanel";
@@ -20,12 +20,13 @@ async function readJson(response: Response): Promise<Record<string, any>> {
   }
 }
 
-type Status = { ok: boolean; automationEnabled: boolean; telegramConfigured: boolean; aiConfigured: boolean; aiProvider?: string | null; storageConfigured?: boolean; mode: string; lastWebhookAt?: string | null; lastActivityAt?: string | null; appBaseUrl?: string | null; ownerIdsConfigured?: boolean; features?: { replyDelayMs?: { min: number; max: number }; quietHours?: { enabled: boolean; startHour?: number; endHour?: number; timezone?: string }; dailyReplyLimit?: number | null } };
+type Status = { ok: boolean; automationEnabled: boolean | null; telegramConfigured: boolean; aiConfigured: boolean; aiProvider?: string | null; storageConfigured?: boolean; mode: string; lastWebhookAt?: string | null; lastActivityAt?: string | null; appBaseUrl?: string | null; ownerIdsConfigured?: boolean; features?: { replyDelayMs?: { min: number; max: number }; quietHours?: { enabled: boolean; startHour?: number; endHour?: number; timezone?: string }; dailyReplyLimit?: number | null } };
 const nav = [{ label: "Overview", icon: Gauge }, { label: "Inbox", icon: MessageCircle }, { label: "Users", icon: Users }, { label: "AI personality", icon: Sparkles }, { label: "Contacts", icon: ContactRound }, { label: "Memory", icon: BrainCircuit }, { label: "Automation", icon: Zap }, { label: "Settings", icon: Settings2 }];
 
 function MemoryPanel({ apiRequest, readJson, flash }: { apiRequest: (path: string, init?: RequestInit) => Promise<Response>; readJson: (r: Response) => Promise<Record<string, any>>; flash: (m: string) => void }) {
   const [items, setItems] = useState<Array<{ id: number; memory: string; category: string; createdAt?: string }>>([]);
   const [draft, setDraft] = useState("");
+  const [adding, setAdding] = useState(false);
   const [category, setCategory] = useState("preference");
   const [loading, setLoading] = useState(true);
   const load = () => {
@@ -38,10 +39,11 @@ function MemoryPanel({ apiRequest, readJson, flash }: { apiRequest: (path: strin
   };
   useEffect(() => { void load(); }, []);
   const add = () => {
-    if (draft.trim().length < 2) return;
+    if (adding || draft.trim().length < 2) return;
+    setAdding(true);
     apiRequest("/api/agent/memories", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ memory: draft.trim(), category }) })
       .then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Failed"); setDraft(""); flash("Memory saved."); return load(); })
-      .catch(e => flash(e instanceof Error ? e.message : "Save failed"));
+      .catch(e => flash(e instanceof Error ? e.message : "Save failed")).finally(() => setAdding(false));
   };
   return (
     <div>
@@ -50,8 +52,8 @@ function MemoryPanel({ apiRequest, readJson, flash }: { apiRequest: (path: strin
         <label className="field-label">Category</label>
         <div className="choice-grid">{["preference", "fact", "style", "boundary"].map(c => (<button key={c} type="button" className={"choice " + (category === c ? "choice-selected" : "")} onClick={() => setCategory(c)}>{c}</button>))}</div>
         <label className="field-label">Memory</label>
-        <textarea className="form-control" style={{ maxWidth: "100%", minHeight: 72 }} value={draft} onChange={e => setDraft(e.target.value)} placeholder="Short fact the agent should remember" />
-        <button className="primary-button" style={{ marginTop: 16 }} onClick={add} disabled={draft.trim().length < 2}>Save memory</button>
+        <textarea className="form-control" style={{ maxWidth: "100%", minHeight: 72 }} disabled={adding} maxLength={1000} value={draft} onChange={e => setDraft(e.target.value)} placeholder="Short fact the agent should remember" />
+        <button className="primary-button" style={{ marginTop: 16 }} onClick={add} disabled={adding || draft.trim().length < 2}>Save memory</button>
       </div>
       <div className="panel" style={{ marginTop: 16, padding: "18px 22px" }}>
         <div className="section-head"><h3 style={{ margin: 0, fontSize: 14 }}>Saved memories</h3><button className="text-link" onClick={() => void load()}>Refresh</button></div>
@@ -92,6 +94,7 @@ function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: 
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [preferencesReady, setPreferencesReady] = useState(false);
   const [simIn, setSimIn] = useState("");
   const [simOut, setSimOut] = useState("");
   const [simBusy, setSimBusy] = useState(false);
@@ -116,6 +119,7 @@ function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: 
       const d = await readJson(r);
       if (!r.ok) throw new Error(d.error || "Failed");
       const p = d.preferences || {};
+      setPreferencesReady(true);
       if (typeof p.tone === "string" && p.tone.trim()) setTone(p.tone.trim());
       if (typeof p.language === "string" && p.language.trim()) setLanguage(p.language.trim());
       if (typeof p.replyLength === "string" && p.replyLength.trim()) setReplyLength(p.replyLength.trim());
@@ -131,7 +135,7 @@ function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: 
   };
   return (
     <div>
-      <div className="notice-card"><Sparkles size={18} /><div><b>Replies should sound like you</b><p>Never mention being an AI or bot.</p></div></div>
+      <div className="notice-card"><Sparkles size={18} /><div><b>Replies should sound like you</b><p>Set the tone, language, and length of replies.</p></div></div>
       <div className="panel settings-panel" style={{ maxWidth: "100%" }}>
         <div className="panel-heading"><div><h3><Sparkles size={17} /> Voice & style</h3><p>These preferences guide every automatic reply.{loading ? " Loading…" : ""}</p></div></div>
         <label className="field-label">Tone</label>
@@ -143,7 +147,7 @@ function PersonalityPanel({ apiRequest, readJson, flash }: { apiRequest: (path: 
         <label className="field-label">Reply length</label>
         <div className="choice-grid">{lengths.map(t => (<button key={t.id} type="button" className={"choice " + (selectedLengthId === t.id ? "choice-selected" : "")} onClick={() => setReplyLength(t.id)}>{t.label}</button>))}</div>
         <div className="toggle-row"><div><b>Use saved memories</b></div><button type="button" className={"secondary-button compact " + (memoryEnabled ? "running" : "")} onClick={() => setMemoryEnabled(v => !v)}>{memoryEnabled ? "On" : "Off"}</button></div>
-        <button className="primary-button" onClick={save} disabled={saving || loading}>{saving ? "Saving…" : "Save personality"}</button>
+        <button className="primary-button" onClick={save} disabled={saving || loading || !preferencesReady}>{saving ? "Saving…" : "Save personality"}</button>
       </div>
       <div className="panel settings-panel" style={{ maxWidth: "100%", marginTop: 16 }}>
         <div className="panel-heading"><div><h3>Test a reply</h3><p>Simulate without sending to Telegram.</p></div></div>
@@ -190,13 +194,32 @@ function ContactsPanel({ apiRequest, readJson, flash }: { apiRequest: (path: str
   );
 }
 
+const apiBase = import.meta.env.VITE_API_BASE_URL || "";
+
 export default function App() {
   const [page, setPage] = useState("Overview");
+  const [dashboardToken, setDashboardToken] = useState(() => window.sessionStorage.getItem("dashboardApiToken") || "");
+  const applyToken = (token: string) => {
+    if (token) window.sessionStorage.setItem("dashboardApiToken", token);
+    else window.sessionStorage.removeItem("dashboardApiToken");
+    setDashboardToken(token);
+  };
+  return <AdminWorkspace key={dashboardToken} {...{dashboardToken, applyToken, page, setPage}} />;
+}
+
+function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
+  dashboardToken: string; applyToken(token: string): void; page: string; setPage(page: string): void;
+}) {
+  const [tokenInput, setTokenInput] = useState(dashboardToken);
+  const [verifying, setVerifying] = useState(false);
+  const [settingsRevision, setSettingsRevision] = useState(0);
+  const [aiSettingsError, setAiSettingsError] = useState("");
   const [query, setQuery] = useState("");
   const [showInboxThread, setShowInboxThread] = useState(false);
-  const [automation, setAutomation] = useState(false);
+  const [automation, setAutomation] = useState<boolean | null>(null);
+  const [automationBusy, setAutomationBusy] = useState(false);
+  const statusRequest = useRef(0);
   const [status, setStatus] = useState<Status | null>(null);
-  const [dashboardToken, setDashboardToken] = useState(() => window.sessionStorage.getItem("dashboardApiToken") || "");
   const [toast, setToast] = useState("");
   const [aiProvider, setAiProvider] = useState<"gemini" | "openai">("gemini");
   const [aiModel, setAiModel] = useState("gemini-3.5-flash-lite");
@@ -205,69 +228,117 @@ export default function App() {
   const [aiSettingsLoading, setAiSettingsLoading] = useState(false);
   const [ownerIdsText, setOwnerIdsText] = useState("");
   const [ownerNames, setOwnerNames] = useState<Array<{ id: string; name: string }>>([]);
+  const [ownerRevision, setOwnerRevision] = useState(0);
+  const [ownersReady, setOwnersReady] = useState(false);
   const [ownerIdsLoading, setOwnerIdsLoading] = useState(false);
   const [ownerIdsSaving, setOwnerIdsSaving] = useState(false);
   const [ownerIdsError, setOwnerIdsError] = useState("");
   const flash = (m: string) => { setToast(m); window.setTimeout(() => setToast(""), 3200); };
-  const apiBase = import.meta.env.VITE_API_BASE_URL || "";
   const apiRequest = (path: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers || {});
     if (dashboardToken) headers.set("x-dashboard-token", dashboardToken);
     return fetch(`${apiBase}${path}`, { ...init, headers });
   };
   const inbox = useWorkspaceInbox(dashboardToken, apiBase, page === "Inbox" || page === "Overview", flash);
-  const loadStatus = () => apiRequest("/api/status").then(async r => {
-    const d = await readJson(r);
-    if (!r.ok) throw new Error(d.error || "Status failed");
-    setStatus(d as Status);
-    setAutomation(Boolean(d.automationEnabled));
-  }).catch(e => flash(e instanceof Error ? e.message : "Status failed"));
-  useEffect(() => {
-    if (dashboardToken) window.sessionStorage.setItem("dashboardApiToken", dashboardToken);
-    else window.sessionStorage.removeItem("dashboardApiToken");
-  }, [dashboardToken]);
+  const loadStatus = async () => {
+    const seq = ++statusRequest.current;
+    try {
+      const response = await apiRequest("/api/status");
+      const data = await readJson(response);
+      if (!response.ok) throw new Error(data.error || "Status failed");
+      if (seq === statusRequest.current) {
+        setStatus(data as Status);
+        setAutomation(typeof data.automationEnabled === "boolean" ? data.automationEnabled : null);
+      }
+    } catch (error) {
+      if (seq === statusRequest.current) {
+        setAutomation(null);
+        flash(error instanceof Error ? error.message : "Status failed");
+      }
+    }
+  };
+  const verifyToken = async () => {
+    const token = tokenInput.trim();
+    if (!token || verifying) return;
+    setVerifying(true);
+    try {
+      const response = await fetch(apiBase + "/api/agent/session", { headers: { "x-dashboard-token": token }, cache: "no-store" });
+      const data = await readJson(response);
+      if (!response.ok || data.authenticated !== true) throw new Error(data.error || "Dashboard verification failed.");
+      applyToken(token);
+      setSettingsRevision(value => value + 1);
+      if (token === dashboardToken) void loadStatus();
+      flash("Dashboard token verified.");
+    } catch (error) {
+      flash(error instanceof Error ? error.message : "Dashboard verification failed.");
+    } finally { setVerifying(false); }
+  };
+  const tokenControls = (id: string) => <form onSubmit={event => { event.preventDefault(); void verifyToken(); }}>
+    <label className="field-label" htmlFor={id}>Dashboard API token</label>
+    <input id={id} className="form-control" type="password" autoComplete="off" value={tokenInput} disabled={verifying} onChange={event => setTokenInput(event.target.value)} placeholder="DASHBOARD_API_TOKEN" />
+    <button className="secondary-button compact" disabled={!tokenInput.trim() || verifying}>{verifying ? "Verifying…" : "Verify & refresh status"}</button>
+    {dashboardToken && <button className="text-link" type="button" disabled={verifying} onClick={() => applyToken("")}>Disconnect</button>}
+  </form>;
   useEffect(() => { void loadStatus(); const t = window.setInterval(() => void loadStatus(), 30000); return () => window.clearInterval(t); }, [dashboardToken]);
   useEffect(() => {
     if (!dashboardToken) return;
+    let active = true;
+    setAiSettingsError("");
     setAiSettingsLoading(true);
     apiRequest("/api/agent/ai-settings").then(async r => {
       const d = await readJson(r);
-      if (r.ok) {
+      if (!r.ok) throw new Error(d.error || "Could not load AI settings.");
+      if (active) {
         if (d.settings?.provider === "gemini" || d.settings?.provider === "openai") setAiProvider(d.settings.provider);
         if (d.settings?.model) setAiModel(String(d.settings.model));
         if (typeof d.settings?.fallbackEnabled === "boolean") setAiFallbackEnabled(d.settings.fallbackEnabled);
         if (Array.isArray(d.providers)) setAiProviders(d.providers);
       }
-    }).catch(() => {}).finally(() => setAiSettingsLoading(false));
-  }, [dashboardToken]);
+    }).catch(error => { if (active) setAiSettingsError(error.message || "Could not load AI settings."); }).finally(() => { if (active) setAiSettingsLoading(false); });
+    return () => { active = false; };
+  }, [dashboardToken, settingsRevision]);
   useEffect(() => {
     if (!dashboardToken) { setOwnerIdsText(""); return; }
+    let active = true;
+    setOwnersReady(false);
+    setOwnerIdsError("");
     setOwnerIdsLoading(true);
     apiRequest("/api/agent/owner-ids").then(async r => {
       const d = await readJson(r);
-      if (r.ok) { setOwnerIdsText((d.ownerIds || []).join("\n")); setOwnerNames(d.owners || []); }
-    }).catch(() => {}).finally(() => setOwnerIdsLoading(false));
-  }, [dashboardToken]);
+      if (!r.ok) throw new Error(d.error || "Could not load owner IDs.");
+      if (active) {
+        setOwnerIdsText((d.ownerIds || []).join("\n"));
+        setOwnerNames(d.owners || []);
+        setOwnersReady(true);
+      }
+    }).catch(error => { if (active) setOwnerIdsError(error.message || "Could not load owner IDs."); }).finally(() => { if (active) setOwnerIdsLoading(false); });
+    return () => { active = false; };
+  }, [dashboardToken, settingsRevision, ownerRevision]);
   const toggleAutomation = () => {
     if (!dashboardToken) { flash("Enter token in Settings."); return; }
+    if (automation === null || automationBusy) return;
+    setAutomationBusy(true);
+    ++statusRequest.current;
     const path = automation ? "/api/agent/pause" : "/api/agent/resume";
     apiRequest(path, { method: "POST" }).then(async r => {
       const d = await readJson(r);
       if (!r.ok) throw new Error(d.error || "Request failed");
       setAutomation(Boolean(d.automationEnabled));
       flash(d.automationEnabled ? "Automation enabled." : "Automation paused.");
-      void loadStatus();
-    }).catch(e => flash(e instanceof Error ? e.message : "Failed"));
+      return loadStatus();
+    }).catch(e => flash(e instanceof Error ? e.message : "Failed")).finally(() => setAutomationBusy(false));
   };
   const emergencyStop = () => {
-    if (!dashboardToken) return;
+    if (!dashboardToken || automationBusy) return;
+    setAutomationBusy(true);
+    ++statusRequest.current;
     apiRequest("/api/agent/emergency-stop", { method: "POST" }).then(async r => {
       const d = await readJson(r);
       if (!r.ok) throw new Error(d.error || "Failed");
       setAutomation(false);
       flash("Emergency stop applied.");
-      void loadStatus();
-    }).catch(e => flash(e instanceof Error ? e.message : "Failed"));
+      return loadStatus();
+    }).catch(e => flash(e instanceof Error ? e.message : "Failed")).finally(() => setAutomationBusy(false));
   };
   const saveOwnerIds = () => {
     const ids = [...new Set(ownerIdsText.split(/[\s,;]+/).map(v => v.trim()).filter(Boolean))];
@@ -277,9 +348,24 @@ export default function App() {
     }
     setOwnerIdsSaving(true); setOwnerIdsError("");
     apiRequest("/api/agent/owner-ids", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ownerIds: ids }) })
-      .then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Save failed"); setOwnerIdsText((d.ownerIds || ids).join("\n")); flash("Owner IDs saved."); })
+      .then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Save failed"); setOwnerIdsText((d.ownerIds || ids).join("\n")); setOwnerRevision(value => value + 1); flash("Owner IDs saved."); })
       .catch(e => setOwnerIdsError(e instanceof Error ? e.message : "Save failed"))
       .finally(() => setOwnerIdsSaving(false));
+  };
+  const runModelAction = async (test: boolean) => {
+    if (aiSettingsLoading) return;
+    setAiSettingsLoading(true);
+    try {
+      const response = await apiRequest(test ? "/api/agent/ai-settings/test" : "/api/agent/ai-settings", {
+        method: test ? "POST" : "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: aiProvider, model: aiModel, fallbackEnabled: aiFallbackEnabled })
+      });
+      const data = await readJson(response);
+      if (!response.ok) throw new Error(data.error || "AI model request failed.");
+      flash(test ? "AI model test passed." : "AI provider settings saved.");
+    } catch (error) { flash(error instanceof Error ? error.message : "AI model request failed."); }
+    finally { setAiSettingsLoading(false); }
   };
   const contacts = inbox.state.contacts || [];
   const filtered = useMemo(() => {
@@ -300,8 +386,7 @@ export default function App() {
       ))}</nav>
       <div className="sidebar-bottom">
         <div className="token-box">
-          <label className="field-label" htmlFor="sidebar-token">Dashboard token</label>
-          <input id="sidebar-token" className="form-control" type="password" autoComplete="off" value={dashboardToken} onChange={e => setDashboardToken(e.target.value)} placeholder="Paste DASHBOARD_API_TOKEN" />
+          {tokenControls("sidebar-token")}
           <p className="helper-text">Required for Settings, Automation, Inbox.</p>
         </div>
       </div>
@@ -313,22 +398,22 @@ export default function App() {
           <div className="page-heading"><div><div className="eyebrow">Control</div><h1>Overview</h1><p>Live agent health and automation.</p></div></div>
           {!dashboardToken ? <div className="notice-card"><ShieldCheck size={18} /><div><b>Dashboard token required</b><p>Paste DASHBOARD_API_TOKEN in the sidebar or Settings to load live data.</p></div></div> : null}
           <div className="stats-grid">
-            <div className="stat-card"><div className="stat-label">Automation</div><div className="stat-value">{automation ? "On" : "Off"}</div></div>
+            <div className="stat-card"><div className="stat-label">Automation</div><div className="stat-value">{automation === null ? "Unknown" : automation ? "On" : "Off"}</div></div>
             <div className="stat-card"><div className="stat-label">Telegram</div><div className="stat-value" style={{fontSize:18}}>{status?.telegramConfigured ? "OK" : "Missing"}</div></div>
             <div className="stat-card"><div className="stat-label">AI</div><div className="stat-value" style={{fontSize:16}}>{status?.aiConfigured ? (status.aiProvider || "Ready") : "Not set"}</div></div>
             <div className="stat-card"><div className="stat-label">Storage</div><div className="stat-value" style={{fontSize:16}}>{status?.storageConfigured ? "Persistent" : "Ephemeral"}</div></div>
           </div>
           <div className="panel" style={{ marginTop: 16 }}>
             <div className="toggle-row"><div><b>Automation</b><p>Pause or resume automatic replies.</p></div>
-              <button type="button" className={"secondary-button compact " + (automation ? "running" : "")} onClick={toggleAutomation} disabled={!dashboardToken}>{automation ? "Pause" : "Start"}</button></div>
+              <button type="button" className={"secondary-button compact " + (automation ? "running" : "")} onClick={toggleAutomation} disabled={!dashboardToken || automationBusy || automation === null}>{automation ? "Pause" : "Start"}</button></div>
           </div>
         </div>
         : page === "Automation" ? <div>
           <div className="page-heading"><div><div className="eyebrow">Control</div><h1>Automation</h1><p>Start, pause, or emergency-stop automatic replies.</p></div></div>
-          <div className="notice-card"><Zap size={18} /><div><b>Status: {automation ? "ON" : "OFF"}</b><p>{status?.aiProvider || "AI provider from server status"}</p></div></div>
+          <div className="notice-card"><Zap size={18} /><div><b>Status: {automation === null ? "Unknown" : automation ? "ON" : "OFF"}</b><p>{status?.aiProvider || "AI provider from server status"}</p></div></div>
           <div className="panel settings-panel">
-            <button type="button" className={"primary-button " + (automation ? "running" : "")} onClick={toggleAutomation} disabled={!dashboardToken}>{automation ? "Pause automation" : "Start automation"}</button>
-            <button type="button" className="danger-button" style={{ marginTop: 12 }} disabled={!dashboardToken} onClick={emergencyStop}>Emergency stop</button>
+            <button type="button" className={"primary-button " + (automation ? "running" : "")} onClick={toggleAutomation} disabled={!dashboardToken || automationBusy || automation === null}>{automation ? "Pause automation" : "Start automation"}</button>
+            <button type="button" className="danger-button" style={{ marginTop: 12 }} disabled={!dashboardToken || automationBusy} onClick={emergencyStop}>Emergency stop</button>
             <p className="helper-text">Resume requires Telegram + AI credentials and at least one allowed contact in Inbox.</p>
           </div>
           <div className="panel settings-panel" style={{ marginTop: 16 }}>
@@ -341,41 +426,40 @@ export default function App() {
         : page === "Settings" ? <div>
           <div className="page-heading"><div><div className="eyebrow">Configuration</div><h1>Settings</h1><p>Token, owners, AI model, and webhook tools.</p></div></div>
           <div className="panel settings-panel">
-            <label className="field-label" htmlFor="settings-token">Dashboard API token</label>
-            <input id="settings-token" className="form-control" type="password" autoComplete="off" value={dashboardToken} onChange={e => setDashboardToken(e.target.value)} placeholder="DASHBOARD_API_TOKEN" />
-            <button type="button" className="secondary-button" style={{ marginTop: 12 }} onClick={() => void loadStatus()}>Verify & refresh status</button>
+            {tokenControls("settings-token")}
             <p className="helper-text">Must match DASHBOARD_API_TOKEN in Vercel. Sent as x-dashboard-token on every authenticated request.</p>
           </div>
           <div className="panel settings-panel" style={{ marginTop: 16 }}>
             <div className="panel-heading"><div><h3>Telegram Business owners</h3><p>Authorized accounts shown by their Telegram names.</p></div></div>
             <div className="permission-list">{ownerNames.map(owner => <div className="permission-row" key={owner.id}><div className="permission-copy"><b>{owner.name}</b><span>{owner.name === "Name unavailable" ? "Telegram could not provide this name" : "Authorized Telegram account"}</span></div></div>)}</div>
             <label className="field-label" htmlFor="owner-ids">Add or edit owner accounts (Telegram IDs)</label>
-            <textarea id="owner-ids" className="form-control" rows={5} style={{ maxWidth: "100%" }} value={ownerIdsText} onChange={e => setOwnerIdsText(e.target.value)} disabled={!dashboardToken || ownerIdsLoading || ownerIdsSaving} placeholder={"123456789\n987654321"} />
+            <textarea id="owner-ids" className="form-control" rows={5} style={{ maxWidth: "100%" }} value={ownerIdsText} onChange={e => setOwnerIdsText(e.target.value)} disabled={!dashboardToken || !ownersReady || ownerIdsLoading || ownerIdsSaving} placeholder={"123456789\n987654321"} />
             {ownerIdsError ? <p className="helper-text" role="alert" style={{ color: "#ffb5c0" }}>{ownerIdsError}</p> : null}
-            <button type="button" className="primary-button" style={{ marginTop: 12 }} disabled={!dashboardToken || ownerIdsSaving} onClick={saveOwnerIds}>{ownerIdsSaving ? "Saving…" : "Save owner IDs"}</button>
+            <button type="button" className="primary-button" style={{ marginTop: 12 }} disabled={!dashboardToken || !ownersReady || ownerIdsLoading || ownerIdsSaving} onClick={saveOwnerIds}>{ownerIdsSaving ? "Saving…" : "Save owner IDs"}</button>
           </div>
           <div className="panel settings-panel" style={{ marginTop: 16 }}>
             <div className="panel-heading"><div><h3>AI provider & model</h3><p>{aiSettingsLoading ? "Loading…" : "Choose the model that writes automatic replies."}</p></div></div>
+            {aiSettingsError && <p role="alert">{aiSettingsError}</p>}
             <label className="field-label" htmlFor="ai-provider">AI provider</label>
-            <select id="ai-provider" className="form-control" value={aiProvider} disabled={!dashboardToken || aiSettingsLoading} onChange={e => { const next = e.target.value as "gemini" | "openai"; setAiProvider(next); setAiModel(next === "openai" ? "gpt-4o-mini" : "gemini-3.5-flash-lite"); }}>
+            <select id="ai-provider" className="form-control" value={aiProvider} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onChange={e => { const next = e.target.value as "gemini" | "openai"; setAiProvider(next); setAiModel(next === "openai" ? "gpt-4o-mini" : "gemini-3.5-flash-lite"); }}>
               {(aiProviders.length ? aiProviders : [{id:"gemini",label:"Google Gemini",configured:true,models:["gemini-3.5-flash-lite"]},{id:"openai",label:"OpenAI",configured:false,models:["gpt-4o-mini","gpt-4o"]}]).map(p => <option key={p.id} value={p.id} disabled={!p.configured}>{p.label}{p.configured ? "" : " (API key missing)"}</option>)}
             </select>
             <label className="field-label" htmlFor="ai-model">Model</label>
-            <select id="ai-model" className="form-control" value={aiModel} disabled={!dashboardToken || aiSettingsLoading} onChange={e => setAiModel(e.target.value)}>
+            <select id="ai-model" className="form-control" value={aiModel} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onChange={e => setAiModel(e.target.value)}>
               {(aiProviders.find(p => p.id === aiProvider)?.models || (aiProvider === "openai" ? ["gpt-4o-mini","gpt-4o"] : ["gemini-3.5-flash-lite"])).map(model => <option key={model} value={model}>{model}</option>)}
             </select>
             <label className="toggle-row" style={{ marginTop: 12 }}>
-              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || !aiProviders.some(p => p.id !== aiProvider && p.configured)} onChange={e => setAiFallbackEnabled(e.target.checked)} />
+              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError) || !aiProviders.some(p => p.id !== aiProvider && p.configured)} onChange={e => setAiFallbackEnabled(e.target.checked)} />
               <span><b>Automatic provider fallback</b><small>Use the other configured provider if this one has a temporary outage or quota limit.</small></span>
             </label>
             <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
-              <button type="button" className="secondary-button compact" disabled={!dashboardToken || aiSettingsLoading} onClick={() => apiRequest("/api/agent/ai-settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: aiProvider, model: aiModel, fallbackEnabled: aiFallbackEnabled }) }).then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Save failed"); flash("AI provider settings saved."); }).catch(e => flash(e instanceof Error ? e.message : "Save failed"))}>Save AI settings</button>
-              <button type="button" className="secondary-button compact" disabled={!dashboardToken || aiSettingsLoading} onClick={() => apiRequest("/api/agent/ai-settings/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: aiProvider, model: aiModel }) }).then(async r => { const d = await readJson(r); if (!r.ok) throw new Error(d.error || "Test failed"); flash("AI model test passed."); }).catch(e => flash(e instanceof Error ? e.message : "Test failed"))}>Test model</button>
+              <button type="button" className="secondary-button compact" disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onClick={() => void runModelAction(false)}>Save AI settings</button>
+              <button type="button" className="secondary-button compact" disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onClick={() => void runModelAction(true)}>Test model</button>
             </div>
           </div>
           <div style={{ marginTop: 16 }}><WebhookPanel enabled={Boolean(dashboardToken)} apiRequest={apiRequest} readJson={readJson} /></div>
         </div>
-        : page === "Users" ? <TenantUsersPanel apiRequest={apiRequest} />
+        : page === "Users" ? (dashboardToken ? <TenantUsersPanel apiRequest={apiRequest} /> : <p className="helper-text">Enter your dashboard token in Settings to view connected users.</p>)
         : page === "Contacts" ? <div><div className="page-heading"><h1>Contacts</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <ContactsPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
         : page === "Memory" ? <div><div className="page-heading"><h1>Memory</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <MemoryPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
         : page === "AI personality" ? <div><div className="page-heading"><h1>AI personality</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <PersonalityPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>

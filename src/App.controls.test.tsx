@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import App from "./App";
+
+afterEach(() => { cleanup(); sessionStorage.clear(); vi.unstubAllGlobals(); });
+
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+const click = (name: string) => fireEvent.click(button(name));
+
+it("verifies the entered token before loading private data and clears private panels on disconnect", async () => {
+  const request = vi.fn(async (url: string, init?: RequestInit) => {
+    const token = new Headers(init?.headers).get("x-dashboard-token");
+    if (url === "/api/agent/session") return token === "valid"
+      ? Response.json({ authenticated: true })
+      : Response.json({ error: "Invalid token" }, { status: 401 });
+    if (url === "/api/agent/owner-ids") return Response.json({ownerIds:["123"],owners:[{id:"123",name:"Owner name"}]});
+    return Response.json({ automationEnabled: false });
+  });
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  click("Settings");
+  const settings = within(screen.getByRole("main"));
+  const tokenInput = settings.getByLabelText("Dashboard API token");
+  fireEvent.change(tokenInput, { target: { value: "wrong" } });
+  fireEvent.click(settings.getByRole("button", { name: "Verify & refresh status" }));
+  await screen.findByText("Invalid token");
+  expect(sessionStorage.getItem("dashboardApiToken")).toBeNull();
+  expect(request.mock.calls.some(([url]) => url === "/api/agent/owner-ids")).toBe(false);
+  fireEvent.change(tokenInput, { target: { value: " valid " } });
+  fireEvent.click(settings.getByRole("button", { name: "Verify & refresh status" }));
+  await screen.findByText("Owner name");
+  expect(sessionStorage.getItem("dashboardApiToken")).toBe("valid");
+  fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Disconnect" }));
+  expect(screen.queryByText("Owner name")).toBeNull();
+  expect(sessionStorage.getItem("dashboardApiToken")).toBeNull();
+});
+
+it("keeps settings writes disabled when their reads fail", async () => {
+  sessionStorage.setItem("dashboardApiToken","valid");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/ai-settings") || url.endsWith("/owner-ids")
+    ? Response.json({error: "Database unavailable"}, {status: 503})
+    : Response.json({ automationEnabled: null })));
+  render(<App />);
+  expect(await screen.findByText("Unknown")).toBeTruthy();
+  expect(button("Start").disabled).toBe(true);
+  click("Settings");
+  await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+  expect(button("Save AI settings").disabled).toBe(true);
+  expect(button("Test model").disabled).toBe(true);
+  expect(button("Save owner IDs").disabled).toBe(true);
+});
+
+it("runs start, pause and emergency stop against the saved automation state", async () => {
+  sessionStorage.setItem("dashboardApiToken","valid");
+  let enabled = false;
+  const actions: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      actions.push(url);
+      enabled = url.endsWith("/resume");
+    }
+    return Response.json({ automationEnabled: enabled });
+  }));
+  render(<App />);
+  click("Automation");
+  const run = async (name: string) => {
+    await waitFor(() => expect(button(name).disabled).toBe(false));
+    click(name);
+  };
+  await run("Start automation");
+  await run("Pause automation");
+  await run("Start automation");
+  await run("Emergency stop");
+  await waitFor(() => expect(button("Start automation").disabled).toBe(false));
+  expect(actions).toEqual(["/api/agent/resume","/api/agent/pause","/api/agent/resume","/api/agent/emergency-stop"]);
+});
+
+it("saves and deletes a memory, changes a contact permission, and previews saved personality settings", async () => {
+  sessionStorage.setItem("dashboardApiToken","valid");
+  let memory = "", allowed = false, tone = "";
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (url.endsWith("/memories/1") && init?.method === "DELETE") memory = "";
+    if (url.endsWith("/memories")) {
+      if (init?.method === "POST") memory = body.memory;
+      return Response.json({ memories: memory ? [{id:1, category:"fact", memory}] : [] });
+    }
+    if (url.endsWith("/contacts/42")) allowed = body.enabled;
+    if (url.endsWith("/contacts")) return Response.json({contacts:[{senderId:"42", enabled:allowed}]});
+    if (url.endsWith("/preferences")) {
+      if (init?.method === "PUT") tone = body.tone;
+      return Response.json({preferences:{tone}});
+    }
+    if (url.endsWith("/simulate")) return Response.json({reply:"Preview reply"});
+    return Response.json({automationEnabled:false});
+  }));
+  render(<App />);
+  click("Memory");
+  fireEvent.change(screen.getByPlaceholderText("Short fact the agent should remember"), {target:{value:"Office opens at nine"}});
+  click("Save memory");
+  await screen.findByText("Office opens at nine");
+  click("Delete");
+  await waitFor(() => expect(screen.queryByText("Office opens at nine")).toBeNull());
+  click("Contacts");
+  fireEvent.click(await screen.findByRole("button", {name:"Allow"}));
+  await screen.findByRole("button", {name:"Pause"});
+  expect(allowed).toBe(true);
+  click("AI personality");
+  await waitFor(() => expect(button("Save personality").disabled).toBe(false));
+  click("Save personality");
+  await waitFor(() => expect(tone).toBeTruthy());
+  fireEvent.change(screen.getByPlaceholderText("Sample message from a contact"), {target:{value:"When do you open?"}});
+  click("Generate test reply");
+  expect(await screen.findByText("Preview reply")).toBeTruthy();
+});

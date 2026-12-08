@@ -15,8 +15,8 @@ import { telegramProfileLabels } from "./telegram-profile-labels.js";
 import { registerAdminInboxRoutes } from "./admin-inbox.js";
 import { scheduleTenantQueue } from "./tenant-queue.js";
 import { tenantRouter, tenantWorker } from "./tenant-routes.js";
-import { tenantDb, TenantSchemaError } from "./tenant-store.js";
-import { inspectWebhookSetup, webhookOrigin, webhookRegistrationMessage, type TelegramWebhookInfo } from "./webhook-setup.js";
+import { tenantDb, TenantSchemaError, TenantStorageError } from "./tenant-store.js";
+import { inspectWebhookSetup, webhookOrigin, lastBusinessIngestAt, type TelegramWebhookInfo } from "./webhook-setup.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -153,7 +153,7 @@ app.post("/api/agent/telegram/configure-webhook", async (_req, res) => {
       const infoResponse = await fetch("https://api.telegram.org/bot" + token + "/getWebhookInfo", { signal: AbortSignal.timeout(15000) });
       const info = await infoResponse.json() as { ok?: boolean; result?: TelegramWebhookInfo };
       if (!infoResponse.ok || !info.ok || !info.result) throw new Error("Webhook info unavailable");
-      return res.json({ ok: true, webhookUrl, setup, webhook: info.result, pendingUpdates: info.result.pending_update_count ?? 0, warning: info.result.last_error_message, message: webhookRegistrationMessage(info.result) });
+      return res.json({ ok: true, webhookUrl, setup, webhook: info.result, pendingUpdates: info.result.pending_update_count ?? 0, matchesExpected: info.result.url === webhookUrl, lastBusinessIngestAt: await lastBusinessIngestAt(), message: "Telegram accepted the webhook registration." });
     } catch {
       return res.json({ ok: true, webhookUrl, setup, warning: "Delivery status unavailable.", message: "Webhook registered, but delivery status could not be checked. Use Check delivery to retry." });
     }
@@ -174,6 +174,7 @@ app.get("/api/agent/telegram/webhook-info", async (_req, res) => {
     return res.json({
       ok: true,
       setup,
+      lastBusinessIngestAt: await lastBusinessIngestAt(),
       expectedUrl: baseUrl ? baseUrl + "/api/telegram/webhook" : null,
       webhook: info.result || {},
       matchesExpected: Boolean(baseUrl && info.result && String(info.result.url || "") === baseUrl + "/api/telegram/webhook")
@@ -557,7 +558,7 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
       if (pending) scheduleTenantQueue(deadlineAt);
       return res.json({ ok: true });
     } catch (error) {
-      console.error("webhook_processing_failed", { mode: "tenant", code: error instanceof TenantSchemaError ? error.code : "account_processing_unavailable", ...(error instanceof TenantSchemaError ? { migration: error.migration } : {}) });
+      console.error("webhook_processing_failed", { mode: "tenant", code: error instanceof TenantSchemaError ? error.code : "account_processing_unavailable", ...(error instanceof TenantSchemaError ? { migration: error.migration, databaseCode: error.databaseCode } : {}), ...(error instanceof TenantStorageError ? { resource: error.resource, status: error.status, databaseCode: error.databaseCode } : {}) });
       return res.status(503).json({ ok: false, error: "Account processing unavailable; Telegram may retry." });
     }
   }

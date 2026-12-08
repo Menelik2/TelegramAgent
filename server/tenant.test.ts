@@ -28,6 +28,7 @@ let db:PGlite, server:Server, base:string;
 let loseDeliveryResponse = false;
 let delayGate:Promise<void>|undefined;
 let missingResource="";
+let failQueueLookup = false;
 let sent:Record<string,unknown>[]=[], revoked=false, readOnly=false, brokenStorage=false;
 let brokenAccountWrites=false, brokenJobWrites=false, brokenConnectionWrites=false, brokenMessageWrites=false;
 const unavailableConnections=new Set<string>();
@@ -114,6 +115,7 @@ beforeAll(async()=>{
   vi.stubGlobal("fetch",vi.fn(async(input:string|URL|Request,init:RequestInit={})=>{
     const url=new URL(String(input));
     if(url.hostname==="tenant-storage.test") {
+      if (failQueueLookup && url.pathname.endsWith("/tenant_jobs") && url.searchParams.has("update_id") && url.searchParams.get("status") === "eq.pending") return json({},503);
       if(missingResource && url.pathname.endsWith(missingResource))return json({code:"PGRST202",message:"Private database details must never be exposed"},404);
       if(brokenStorage || (brokenMessageWrites && init.method==="POST" && url.pathname.endsWith("tenant_messages")) || (brokenAccountWrites && init.method==="PATCH" && url.pathname.endsWith("tenant_accounts"))
         || (brokenJobWrites && init.method==="PATCH" && url.pathname.endsWith("tenant_jobs"))
@@ -143,7 +145,7 @@ beforeAll(async()=>{
 },30000);
 beforeEach(async()=>{
   await db.exec("truncate tenant_accounts,tenant_connections,tenant_conversations,tenant_messages,tenant_jobs,tenant_daily_usage,tenant_control_updates cascade");
-  missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
+  failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
   vi.stubEnv("TENANT_DAILY_REPLY_LIMIT", "100");
   loseDeliveryResponse=false;sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
   unavailableConnections.clear();vi.mocked(isAiConfigured).mockReturnValue(true);vi.stubEnv("CRON_SECRET","x".repeat(40));vi.stubEnv("APP_BASE_URL","https://app.test");vi.stubEnv("VERCEL_URL","");
@@ -632,6 +634,16 @@ describe("automatic webhook worker",()=>{
     else await request("/history",1,"DELETE",undefined,{"x-confirm-inbox-cleanup":"DELETE_STORED_COPIES_ONLY"});
     release();await finish();expect(sent).toEqual([]);
     expect((await db.query("select * from tenant_conversations")).rows).toHaveLength(1);
+  });
+  it("acknowledges committed ingestion and processes the job when the follow-up lookup fails", async () => {
+    vi.stubEnv("TENANT_WORKER_MODE", "webhook");
+    await connect(1);
+    failQueueLookup = true;
+    expect((await webhook(incoming())).status).toBe(200);
+    await finish();
+    expect((await db.query("select status from tenant_jobs where update_id='601'")).rows).toEqual([{ status: "drafted" }]);
+    expect((await db.query("select id from tenant_messages where direction='incoming'")).rows).toHaveLength(1);
+    expect(sent).toEqual([]);
   });
   it("fails closed when durable ingestion fails",async()=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);brokenStorage=true;

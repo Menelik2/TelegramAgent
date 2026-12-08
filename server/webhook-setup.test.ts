@@ -20,6 +20,7 @@ beforeAll(async () => {
     const url = new URL(String(input)); requests.push({ url, init });
     if (url.hostname === "storage.test") {
       if (url.pathname.endsWith("/" + failure?.table)) return json({ code: failure!.code, details: "PRIVATE DATABASE CONTENT", message: "private-key" }, failure!.status);
+      if (url.pathname.endsWith("/tenant_jobs") && url.searchParams.get("select") === "created_at") return json([{created_at:"2026-12-08T11:10:00Z"}]);
       return json([]);
     }
     if (url.hostname !== "api.telegram.org") throw new Error("Unexpected external request");
@@ -82,9 +83,16 @@ describe("admin webhook setup", () => {
   it("preserves pending updates and labels Telegram's timestamped error as last reported", async () => {
     const response = await request(true); expect(response.status).toBe(200);
     const body = await response.json(); expect(body.webhook).toEqual(lastError);
-    expect(body.message).toContain("2026-11-04T00:00:00.000Z"); expect(body.message).toContain("may predate registration");
+    expect(body.matchesExpected).toBe(true); expect(body.webhook.last_error_date).toBe(lastError.last_error_date);
     const payload = JSON.parse(String(requests.find(r => r.url.pathname.endsWith("/setWebhook"))!.init.body));
     expect(payload.drop_pending_updates).toBe(false); expect(payload.secret_token).toBe("test-secret");
+  });
+  it("reads only the most recent stored message timestamp for private-account delivery checks", async () => {
+    vi.stubEnv("MULTI_USER_ENABLED", "true");
+    const body = await (await request()).json();
+    expect(body.lastBusinessIngestAt).toBe("2026-12-08T11:10:00.000Z");
+    const query = requests.find(r => r.url.searchParams.get("select") === "created_at")!.url.searchParams;
+    expect(Object.fromEntries(query)).toEqual({ select:"created_at", message_id:"not.is.null", order:"created_at.desc", limit:"1" });
   });
   it("reports successful registration separately from failed status retrieval", async () => {
     infoFails = true; const response = await request(true);

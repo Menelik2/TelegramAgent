@@ -15,15 +15,23 @@ it("keeps the exact failed setup check visible and offers a read-only recheck", 
   expect(await screen.findByText("Database read checks passed")).toBeTruthy();
   expect(screen.queryByText("Setup incomplete")).toBeNull();
   expect(api).toHaveBeenLastCalledWith("/api/agent/telegram/webhook-info", { method: "GET" });
-  expect(screen.getByText(/New delivery still needs verification/)).toBeTruthy();
+  expect(screen.getByText(/Incoming delivery is unverified/)).toBeTruthy();
 });
 it("displays Telegram's historical error, pending count and URL mismatch without claiming delivery works", async () => {
   const api = vi.fn().mockResolvedValue(response({ matchesExpected: false, webhook: { url: "https://old.test/api/telegram/webhook", pending_update_count: 7, last_error_message: "503 Service Unavailable", last_error_date: 1793750400 } }));
   render(<WebhookPanel enabled apiRequest={api} readJson={readJson} />);
   fireEvent.click(screen.getByText("Check delivery"));
   expect(await screen.findByText(/Waiting for delivery: 7/)).toBeTruthy();
-  expect(screen.getByText(/may predate the latest deployment/)).toBeTruthy();
+  expect(screen.getByText(/Last error reported by Telegram/)).toBeTruthy();
   expect(screen.getByRole("alert").textContent).toContain("registered URL differs");
+});
+it.each([[1, true], [0, false], [-1, false]] as const)("compares the stored message with Telegram's error at second precision (%s)", async (delta, recovered) => {
+  const timestamp = 1793750400;
+  const api = vi.fn().mockResolvedValue(response({ matchesExpected:true, lastBusinessIngestAt:new Date((timestamp + delta)*1000 + 200).toISOString(), webhook:{url:"https://app.test/api/telegram/webhook",pending_update_count:0,last_error_date:timestamp,last_error_message:"503"} }));
+  render(<WebhookPanel enabled apiRequest={api} readJson={readJson} />);
+  fireEvent.click(screen.getByText("Check delivery"));
+  await screen.findByText(/Last stored incoming business message/);
+  expect(Boolean(screen.queryByText(/reached the database after/))).toBe(recovered);
 });
 it("requires dashboard authorization and prevents duplicate requests while busy", async () => {
   const api = vi.fn(); const view = render(<WebhookPanel enabled={false} apiRequest={api} readJson={readJson} />);

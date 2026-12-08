@@ -4,6 +4,11 @@ export type TenantConnection = { id: string; owner_id: string; enabled: boolean;
 export type TenantMessage = { id: number; owner_id: string; connection_id: string; chat_id: string; body: string; ai_generated?: boolean; direction: "incoming" | "outgoing"; created_at: string };
 export type TenantJob = { update_id: string; owner_id: string; connection_id: string; chat_id: string; message_id: number | null; status: string };
 export const eq = (value: string) => "eq." + encodeURIComponent(value);
+export class TenantStorageError extends Error {
+  constructor(readonly resource: string, readonly status: number, readonly databaseCode?: string) {
+    super("Multi-user storage unavailable. Check the migration and connection.");
+  }
+}
 export class TenantSchemaError extends Error {
   readonly code = "tenant_schema_required";
   constructor(readonly migration: string, readonly databaseCode?: string) {
@@ -39,7 +44,9 @@ export async function tenantDb<T>(path: string, method = "GET", body?: unknown):
     if (["PGRST202", "PGRST204", "PGRST205", "42703", "42P01", "42883"].includes(failure.code || "")) {
       throw new TenantSchemaError(schemaMigration(path, failure.code!), failure.code);
     }
-    throw new Error("Multi-user storage unavailable. Check the migration and connection.");
+    const resource = path.split("?")[0];
+    throw new TenantStorageError(/^(rpc\/)?tenant_[a-z_]+$/.test(resource) ? resource : "tenant_storage",
+      response.status, /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/.test(failure.code || "") ? failure.code : undefined);
   }
   const text = await response.text();
   return (text ? JSON.parse(text) : null) as T;

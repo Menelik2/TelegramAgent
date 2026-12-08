@@ -203,8 +203,14 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
     if (!(error instanceof TenantSchemaError) || !["PGRST202", "42883"].includes(error.databaseCode || "")) throw error;
     await tenantDb("rpc/tenant_ingest", "POST", payload);
   }
-  const pending = await tenantDb<Array<{ update_id: string }>>(`tenant_jobs?select=update_id&update_id=${eq(String(update.update_id))}&status=eq.pending&limit=1`);
-  return pending.length > 0;
+  try {
+    const pending = await tenantDb<Array<{ update_id: string }>>(`tenant_jobs?select=update_id&update_id=${eq(String(update.update_id))}&status=eq.pending&limit=1`);
+    return pending.length > 0;
+  } catch {
+    // Ingestion has committed. Let the worker claim eligible jobs from durable storage.
+    console.warn("tenant_queue_check_unavailable_after_ingest");
+    return true;
+  }
 }
 
 export async function processTenantJob(job: TenantJob): Promise<void> {

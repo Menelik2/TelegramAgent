@@ -2,6 +2,7 @@ import { useState } from "react";
 
 type Check = { name: string; ok: boolean; detail: string };
 type Result = {
+  lastBusinessIngestAt?: string | null;
   error?: string; message?: string; warning?: string; matchesExpected?: boolean; webhookUrl?: string;
   setup?: { ready: boolean; mode: string; checks: Check[] };
   webhook?: { url?: string; pending_update_count?: number; last_error_message?: string; last_error_date?: number };
@@ -24,6 +25,9 @@ export default function WebhookPanel({ enabled, apiRequest, readJson }: {
   }
   const failed = result?.setup?.checks.filter(check => !check.ok) || [];
   const webhook = result?.webhook;
+  const lastStored = Date.parse(result?.lastBusinessIngestAt || "");
+  const newerMessage = result?.matchesExpected === true && typeof webhook?.last_error_date === "number" &&
+    Math.floor(lastStored / 1000) > webhook.last_error_date;
   return <div className="integration-row owner-settings">
     <div className="owner-settings-content">
       <b>Telegram webhook</b>
@@ -38,12 +42,16 @@ export default function WebhookPanel({ enabled, apiRequest, readJson }: {
         {result.message && <p>{result.message}</p>}
         {result.setup && <p><b>{result.setup.ready ? "Database read checks passed" : "Setup needs attention"}</b> · {result.setup.mode}</p>}
         {failed.length > 0 && <ul>{failed.map(check => <li key={check.name}><b>{check.name}</b><p>{check.detail}</p></li>)}</ul>}
-        {result.setup?.ready && <p className="helper-text">These checks do not send a message or test database writes, worker functions or AI generation. Verify delivery with a new permitted incoming message.</p>}
+
         {webhook && <>
           <p>{webhook.url ? "Registered URL: " + webhook.url : "No webhook is registered."}</p>
           {result.matchesExpected === false && <p role="alert">The registered URL differs from this deployment’s expected URL. Confirm APP_BASE_URL, then configure the webhook.</p>}
           <p>Waiting for delivery: {webhook.pending_update_count ?? "Unknown"}</p>
-          {webhook.last_error_message ? <p>Last reported error{webhook.last_error_date ? " · " + new Date(webhook.last_error_date * 1000).toLocaleString() : ""}: {webhook.last_error_message}. This is Telegram’s last recorded error; it may predate the latest deployment.</p> : <p>Telegram reports no previous delivery error. New delivery still needs verification.</p>}
+          {Number.isFinite(lastStored) && <p>Last stored incoming business message: <time dateTime={result.lastBusinessIngestAt!}>{new Date(lastStored).toLocaleString()}</time></p>}
+          {newerMessage && <p>A business message reached the database after Telegram reported the error.</p>}
+          {webhook.last_error_message && <p>Last error reported by Telegram{webhook.last_error_date ? " · " + new Date(webhook.last_error_date * 1000).toLocaleString() : ""}: {webhook.last_error_message}</p>}
+          {!Number.isFinite(lastStored) && result.matchesExpected !== false && <p>Incoming delivery is unverified. Check again after a permitted incoming message.</p>}
+          {Number.isFinite(lastStored) && webhook.last_error_message && !newerMessage && result.matchesExpected === true && <p>No stored message confirms recovery after this error. Check again after a permitted incoming message.</p>}
         </>}
       </div>}
     </div>

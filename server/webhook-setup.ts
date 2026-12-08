@@ -1,3 +1,5 @@
+import { tenantDb } from "./tenant-store.js";
+
 // Admin-only, read-only checks. No message rows, SQL writes, or Telegram sends.
 export type WebhookCheck = { name: string; ok: boolean; detail: string; migration?: string };
 export type WebhookSetup = { ready: boolean; mode: "private accounts" | "admin inbox"; checks: WebhookCheck[] };
@@ -68,12 +70,12 @@ export async function inspectWebhookSetup(): Promise<WebhookSetup> {
 }
 
 export type TelegramWebhookInfo = { url?: string; pending_update_count?: number; last_error_date?: number; last_error_message?: string };
-export function webhookRegistrationMessage(info: TelegramWebhookInfo): string {
-  const pending = info.pending_update_count ?? 0;
-  if (info.last_error_message) {
-    const date = typeof info.last_error_date === "number" && Number.isFinite(info.last_error_date)
-      ? new Date(info.last_error_date * 1000).toISOString() : "an unknown time";
-    return `Webhook registered. Telegram's last reported delivery error at ${date}: ${info.last_error_message}. ${pending} updates are waiting. This error may predate registration. Check delivery and server logs; registration alone does not verify delivery.`;
-  }
-  return `Webhook registered. ${pending} updates are waiting. Send a new permitted message to verify delivery.`;
+// Read only a timestamp. Control claims can precede a failure and are not evidence of message ingestion.
+export async function lastBusinessIngestAt(): Promise<string | null> {
+  if (process.env.MULTI_USER_ENABLED !== "true") return null;
+  try {
+    const rows = await tenantDb<Array<{ created_at: string }>>("tenant_jobs?select=created_at&message_id=not.is.null&order=created_at.desc&limit=1");
+    const timestamp = Date.parse(rows[0]?.created_at);
+    return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+  } catch { return null; }
 }

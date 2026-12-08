@@ -78,7 +78,7 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
             color: ["lilac", "blue", "mint", "peach"][i % 4],
             last: item.lastMessage || "",
             time: item.lastMessageAt ? new Date(item.lastMessageAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "",
-            allowed: permissionMap ? (senderId && permissionMap.has(senderId) ? permissionMap.get(senderId)! : false) : (old?.allowed ?? null),
+            allowed: permissionMap ? (senderId && permissionMap.has(senderId) ? permissionMap.get(senderId)! : false) : null,
             messages: old?.messages || []
           };
         });
@@ -128,16 +128,19 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
       const mapped = mapMessages(data.messages || []);
       patch(s => {
         const current = s.contacts.find(c => c.id === conversationId)?.messages || [];
-        const addedLatest = mapped.filter(m => !current.some(old => old.id === m.id)).length;
+        if (s.selectedId !== conversationId) return s;
+        const prepend = offset > 0;
+        const keepOlder = !prepend && s.offset > 0 && data.hasMore === true &&
+          mapped.length > 0 && current.some(message => message.id === mapped[0].id);
+        const older = keepOlder ? current.slice(0, current.findIndex(message => message.id === mapped[0].id)) : [];
+        const messages = prepend ? mergeMessages(mapped, current) : [...older, ...mapped];
         return {
           ...s,
           historyLoading: false,
           olderLoading: false,
-          offset: offset === 0 ? (current.length ? s.offset + addedLatest : mapped.length) : (typeof data.nextOffset === "number" ? data.nextOffset : offset + mapped.length),
-          hasMore: offset === 0 ? (Boolean(data.hasMore) || s.hasMore) : Boolean(data.hasMore),
-          contacts: s.contacts.map(c => c.id === conversationId
-            ? { ...c, messages: offset === 0 && c.messages.length > mapped.length ? mergeMessages(c.messages, mapped) : (offset === 0 ? mapped : mergeMessages(mapped, c.messages)) }
-            : c)
+          offset: prepend ? (data.nextOffset ?? offset + mapped.length) : messages.length,
+          hasMore: keepOlder && older.length ? s.hasMore : Boolean(data.hasMore),
+          contacts: s.contacts.map(c => c.id === conversationId ? { ...c, messages } : c)
         };
       });
     } catch (error) {
@@ -172,7 +175,7 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
   }, [token, active, state.selectedId]);
 
   const loadOlder = useCallback(async () => {
-    if (!state.selectedId || state.olderLoading || !state.hasMore || scope.cleaning) return;
+    if (!state.selectedId || scope.older || state.olderLoading || !state.hasMore || scope.cleaning) return;
     scope.older = true;
     try { await loadHistory(state.selectedId, state.offset); }
     finally { scope.older = false; }
@@ -193,7 +196,7 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
       if (!valid()) return;
       patch(s => ({ ...s, drafts: { ...s.drafts, [selected.id]: "" }, sending: false }));
       notice.current("Reply sent.");
-      await loadHistory(selected.id, 0);
+      if (latest.current.selectedId === selected.id) await loadHistory(selected.id, 0);
       await refresh();
     } catch (error) {
       if (valid()) {

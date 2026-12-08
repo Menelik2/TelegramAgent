@@ -145,7 +145,7 @@ export function parseConversationId(value: string): { connectionId: string; chat
   // Express/Vercel may already decode path params once; tolerate both raw and encoded forms.
   const raw = String(value || "").trim();
   if (!raw) return null;
-  const index = raw.indexOf("~");
+  const index = raw.lastIndexOf("~");
   if (index < 1) return /^-?[0-9]{1,22}$/.test(raw) ? { connectionId: "direct", chatId: raw } : null;
   const decode = (part: string) => {
     try { return decodeURIComponent(part); } catch { return part; }

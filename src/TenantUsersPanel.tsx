@@ -27,7 +27,7 @@ type AdminTenant = {
   readyConnections: number;
 };
 
-function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: RequestInit) => Promise<Response> }) {
+function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boolean; apiRequest: (path: string, init?: RequestInit) => Promise<Response> }) {
   const [users, setUsers] = useState<AdminTenant[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -119,16 +119,22 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
   }, [users, viewOwner]);
 
   const load = async (nextOffset = 0) => {
+    const supportAtStart = supportRequest.current;
     setLoading(true);
     setError("");
     try {
-      const response = await apiRequest("/api/agent/tenant-users?offset=" + nextOffset);
+      const response = await apiRequest("/api/agent/tenant-users?offset=" + nextOffset + (sharedOnly ? "&shared=1" : ""));
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Unable to load users.");
       setEnabled(data.enabled !== false);
       setUsers((previous) => (nextOffset ? [...previous, ...(data.users || [])] : data.users || []));
       setHasMore(data.hasMore === true);
       setOffset(Number(data.nextOffset || 0));
+      if (nextOffset === 0 && viewOwner && supportAtStart === supportRequest.current &&
+          data.users?.some((user: AdminTenant) => user.ownerId === viewOwner && user.adminInboxAccess)) {
+        if (viewChat) await openThread({ chat_id: viewChat, connection_id: viewConnection }, viewOwner);
+        else await openSupport(viewOwner);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Unable to load users.");
     } finally {
@@ -145,8 +151,8 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
       <div className="page-heading">
         <div>
           <div className="eyebrow">Administrator</div>
-          <h1>Connected users</h1>
-          <p>Review connected accounts and open stored inbox copies shared by their owners.</p>
+          <h1>{sharedOnly ? "Shared inboxes" : "Connected users"}</h1>
+          <p>{sharedOnly ? "Choose an account to read its shared conversations." : "Review connected accounts and open stored inbox copies shared by their owners."}</p>
         </div>
         <button className="secondary-button" onClick={() => void load(0)} disabled={loading} aria-label="Refresh connected users">
           {loading ? "Loading…" : "Refresh"}
@@ -251,7 +257,7 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
       <div className="panel tenant-users-list">
         <div className="section-head" style={{ padding: "16px 16px 0" }}>
           <h3>
-            Registered accounts ({users.length}
+            {sharedOnly ? "Accounts with inbox access" : "Registered accounts"} ({users.length}
             {hasMore ? "+" : ""})
           </h3>
           <span className="helper-text" style={{ margin: 0 }}>
@@ -261,8 +267,8 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
 
         {!loading && !users.length && !error ? (
           <div className="empty-state">
-            <b>No accounts yet</b>
-            <p>When multi-user accounts connect through the bot, they appear here.</p>
+            <b>{sharedOnly ? "No shared inboxes yet" : "No accounts yet"}</b>
+            <p>{sharedOnly ? "Accounts appear here when their owners allow administrator access in their dashboard settings." : "When multi-user accounts connect through the bot, they appear here."}</p>
           </div>
         ) : null}
 

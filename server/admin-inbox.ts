@@ -6,12 +6,8 @@ import { tenantDb } from "./tenant-store.js";
 const validTenantOwner = (value: unknown): value is string => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
 
 async function adminInboxConsent(ownerId: string): Promise<boolean> {
-  try {
-    const rows = await tenantDb<Array<{ admin_inbox_access: boolean }>>(`tenant_accounts?select=admin_inbox_access&owner_id=eq.${encodeURIComponent(ownerId)}&limit=1`);
-    return rows[0]?.admin_inbox_access === true;
-  } catch {
-    return false;
-  }
+  const rows = await tenantDb<Array<{ admin_inbox_access: boolean }>>(`tenant_accounts?select=admin_inbox_access&owner_id=eq.${encodeURIComponent(ownerId)}&limit=1`);
+  return rows[0]?.admin_inbox_access === true;
 }
 
 async function adminInboxAudit(ownerId: string, action: string): Promise<void> {

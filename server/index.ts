@@ -76,6 +76,7 @@ app.get("/api/status", async (_req, res) => {
   return res.json({
     ok: true,
     automationEnabled: enabled,
+    multiUser: multiUserEnabled(),
     telegramConfigured: Boolean(process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_WEBHOOK_SECRET),
     aiConfigured: isAiConfigured(),
     aiProvider: isAiConfigured() ? (await getAiRuntimeSettings().then(v => v.model).catch(() => getAiProviderLabel())) : null,
@@ -348,7 +349,7 @@ app.get("/api/agent/tenant-users", async (req, res) => {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return res.status(400).json({ ok: false, error: "Invalid page offset." });
   try {
     const users = await tenantDb<Array<{ owner_id: string; enabled: boolean; consent_at: string | null; created_at: string; admin_inbox_access?: boolean }>>(
-      `tenant_accounts?select=owner_id,enabled,consent_at,created_at,admin_inbox_access&order=created_at.desc,owner_id.asc&limit=51&offset=${offset}`
+      `tenant_accounts?select=owner_id,enabled,consent_at,created_at,admin_inbox_access${req.query.shared === "1" ? "&admin_inbox_access=eq.true" : ""}&order=created_at.desc,owner_id.asc&limit=51&offset=${offset}`
     );
     const page = users.slice(0, 50);
     const ownerFilter = page.map(user => user.owner_id).filter(id => /^[1-9][0-9]{0,19}$/.test(id));
@@ -369,8 +370,8 @@ app.get("/api/agent/tenant-users", async (req, res) => {
       registeredAt: user.created_at, connections: counts.get(user.owner_id)?.total || 0,
       readyConnections: counts.get(user.owner_id)?.ready || 0
     })), hasMore: users.length > 50, nextOffset: offset + page.length });
-  } catch {
-    return res.status(503).json({ ok: false, error: "Unable to load connected account overview. Check multi-user database setup." });
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: error instanceof TenantSchemaError ? error.message : "Unable to load connected account overview. Check multi-user database setup." });
   }
 });
 // Read-only support inbox routes for accounts that granted access.

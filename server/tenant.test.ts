@@ -482,6 +482,18 @@ describe("automatic webhook worker",()=>{
     expect(response.status).toBe(503);
     expect((await db.query("select status from tenant_jobs where update_id='601'")).rows).toEqual([{ status: "pending" }]);
   });
+  it("lists only shared accounts and enforces revocation when opening their messages", async () => {
+    vi.stubEnv("DASHBOARD_API_TOKEN","admin-inbox-test");
+    const headers = { "x-dashboard-token": "admin-inbox-test" };
+    await connect(1); await connect(2); await ingest(1,"601");
+    await request("/admin-inbox-access",1,"PUT",{enabled:true,confirmed:true});
+    const users = await nativeFetch(base + "/api/agent/tenant-users?shared=1", {headers});
+    expect((await users.json()).users.map((user:{ownerId:string})=>user.ownerId)).toEqual(["1"]);
+    const thread = base + "/api/agent/tenant-inbox/1/messages?connection=c1&chat=42";
+    expect((await (await nativeFetch(thread,{headers})).json()).messages[0].body).toBe("private-for-1");
+    await request("/admin-inbox-access",1,"PUT",{enabled:false});
+    expect((await nativeFetch(thread,{headers})).status).toBe(403);
+  });
   it("shows a Telegram username only in the inbox of the owning account", async () => {
     await connect(1);
     await connect(2);

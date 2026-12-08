@@ -27,6 +27,31 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();window.sessionStorage.clear();vi.unstubAllGlobals();vi.restoreAllMocks();});
 async function openInbox(){render(<App/>);fireEvent.click(screen.getByRole("button",{name:"Inbox"}));await screen.findByText("Hello Alex");}
 describe("Workspace / Inbox controls",()=>{
+  it("opens a shared account's read-only messages directly from Inbox in multi-user mode", async () => {
+    let sharedText = "Shared message";
+    const workspaceFetch = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = new URL(String(input), "http://test");
+      if (url.pathname === "/api/status") return json({ok:true, multiUser:true, automationEnabled:false});
+      if (url.pathname === "/api/agent/tenant-users" && url.searchParams.get("shared") === "1")
+        return json({ users:[{ ownerId:"123", adminInboxAccess:true, connections:1, readyConnections:1 }] });
+      if (url.pathname === "/api/agent/tenant-inbox/123") return json({conversations:[{connection_id:"c1",chat_id:"456",last_at:"2026-12-01"}]});
+      if (url.pathname === "/api/agent/tenant-inbox/123/messages") return json({messages:[{id:1,body:sharedText,direction:"incoming",created_at:"2026-12-01"}]});
+      return workspaceFetch(input, init);
+    });
+    render(<App/>);
+    fireEvent.click(screen.getByRole("button", {name:"Inbox"}));
+    fireEvent.click(await screen.findByRole("button", {name:"View inbox"}));
+    fireEvent.click(await screen.findByRole("button", {name:/Chat 456/}));
+    await screen.findByText("Shared message");
+    expect(screen.queryByRole("textbox", {name:"Reply message"})).toBeNull();
+    sharedText = "Updated shared message";
+    fireEvent.click(screen.getByRole("button", {name:"Refresh connected users"}));
+    await screen.findByText("Updated shared message");
+    fireEvent.click(screen.getByRole("button", {name:"Workspace inbox"}));
+    await screen.findByText("Hello Alex");
+    expect(screen.queryByText("Shared message")).toBeNull();
+  });
   it("navigates, refreshes the open conversation and sends a reply without blanking the thread",async()=>{
     await openInbox();fireEvent.click(screen.getByRole("button",{name:"Refresh"}));
     await waitFor(()=>expect(screen.queryByText("Loading conversation…")).toBeNull());expect(screen.getByText("Hello Alex")).toBeTruthy();

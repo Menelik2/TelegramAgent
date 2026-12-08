@@ -20,7 +20,7 @@ async function readJson(response: Response): Promise<Record<string, any>> {
   }
 }
 
-type Status = { ok: boolean; automationEnabled: boolean | null; telegramConfigured: boolean; aiConfigured: boolean; aiProvider?: string | null; storageConfigured?: boolean; mode: string; lastWebhookAt?: string | null; lastActivityAt?: string | null; appBaseUrl?: string | null; ownerIdsConfigured?: boolean; features?: { replyDelayMs?: { min: number; max: number }; quietHours?: { enabled: boolean; startHour?: number; endHour?: number; timezone?: string }; dailyReplyLimit?: number | null } };
+type Status = { ok: boolean; multiUser?: boolean; automationEnabled: boolean | null; telegramConfigured: boolean; aiConfigured: boolean; aiProvider?: string | null; storageConfigured?: boolean; mode: string; lastWebhookAt?: string | null; lastActivityAt?: string | null; appBaseUrl?: string | null; ownerIdsConfigured?: boolean; features?: { replyDelayMs?: { min: number; max: number }; quietHours?: { enabled: boolean; startHour?: number; endHour?: number; timezone?: string }; dailyReplyLimit?: number | null } };
 const nav = [{ label: "Overview", icon: Gauge }, { label: "Inbox", icon: MessageCircle }, { label: "Users", icon: Users }, { label: "AI personality", icon: Sparkles }, { label: "Contacts", icon: ContactRound }, { label: "Memory", icon: BrainCircuit }, { label: "Automation", icon: Zap }, { label: "Settings", icon: Settings2 }];
 
 function MemoryPanel({ apiRequest, readJson, flash }: { apiRequest: (path: string, init?: RequestInit) => Promise<Response>; readJson: (r: Response) => Promise<Record<string, any>>; flash: (m: string) => void }) {
@@ -239,7 +239,10 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
     if (dashboardToken) headers.set("x-dashboard-token", dashboardToken);
     return fetch(`${apiBase}${path}`, { ...init, headers });
   };
-  const inbox = useWorkspaceInbox(dashboardToken, apiBase, page === "Inbox" || page === "Overview", flash);
+  const [inboxChoice, setInboxChoice] = useState<"shared" | "workspace" | null>(null);
+  const inbox = useWorkspaceInbox(dashboardToken, apiBase, page === "Inbox" && (inboxChoice === "workspace" || !status?.multiUser), flash);
+  const multiUserInbox = status?.multiUser ?? inbox.state.multiUser;
+  const showSharedInbox = multiUserInbox && inboxChoice !== "workspace";
   const loadStatus = async () => {
     const seq = ++statusRequest.current;
     try {
@@ -464,6 +467,13 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
         : page === "Memory" ? <div><div className="page-heading"><h1>Memory</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <MemoryPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
         : page === "AI personality" ? <div><div className="page-heading"><h1>AI personality</h1></div>{!dashboardToken ? <p className="helper-text">Enter token in Settings.</p> : <PersonalityPanel apiRequest={apiRequest} readJson={readJson} flash={flash} />}</div>
         : page === "Inbox" ? <div>
+          {dashboardToken && multiUserInbox && (
+            <div className="inbox-toolbar" role="group" aria-label="Inbox source">
+              <button className="secondary-button compact" aria-pressed={showSharedInbox} onClick={() => setInboxChoice("shared")}>Shared inboxes</button>
+              <button className="secondary-button compact" aria-pressed={!showSharedInbox} onClick={() => setInboxChoice("workspace")}>Workspace inbox</button>
+            </div>
+          )}
+          {showSharedInbox && dashboardToken ? <TenantUsersPanel sharedOnly apiRequest={apiRequest} /> : <>
           <div className="page-heading"><div><div className="eyebrow">Conversations</div><h1>Inbox</h1></div>
             <button type="button" className="secondary-button" onClick={() => void inbox.refresh()} disabled={!dashboardToken || inbox.state.loading}>{inbox.state.loading ? "Loading…" : "Refresh"}</button>
             <button type="button" className="secondary-button" disabled={!dashboardToken || inbox.state.cleaning}
@@ -480,15 +490,15 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
                 <button key={c.id} type="button" className={"conversation " + (inbox.state.selectedId === c.id ? "selected" : "")} onClick={() => { inbox.select(c.id); setShowInboxThread(true); }}>
                   <div className="contact-avatar">{c.initials}</div>
                   <div className="conversation-copy"><div className="conversation-name"><b>{c.name}</b><time>{c.time}</time></div><p>{c.last}</p>
-                    <div className="conversation-tags"><span className={c.allowed ? "tag enabled" : "tag paused"}>{c.allowed ? "AI enabled" : "Manual"}</span></div></div>
+                    <div className="conversation-tags"><span className={c.allowed ? "tag enabled" : "tag paused"}>{c.allowed === null ? "Permission unavailable" : c.allowed ? "AI enabled" : "Manual"}</span></div></div>
                 </button>
               ))}
-              {!filtered.length && dashboardToken && !inbox.state.loading ? <div className="empty-state"><b>No conversations</b><p>Messages appear here when Telegram delivers them.</p></div> : null}
+              {!filtered.length && dashboardToken && !inbox.state.loading && !inbox.state.error ? <div className="empty-state"><b>No conversations</b><p>Messages appear here when Telegram delivers them.</p></div> : null}
             </section>
             <section className={"chat-panel" + (!showInboxThread ? " mobile-hidden" : "")}>
               {inbox.selected ? <>
                 <div className="chat-header"><button type="button" aria-label="Back to conversations" className="secondary-button compact" onClick={() => setShowInboxThread(false)}>Back</button><div className="chat-contact"><b>{inbox.selected.name}</b><span>{inbox.selected.handle}</span></div>
-                  <button type="button" className="secondary-button compact" onClick={() => void inbox.toggle(inbox.selected!.id)}>{inbox.selected.allowed ? <><Pause size={14} /> Pause AI</> : <><Play size={14} /> Allow AI</>}</button></div>
+                  <button type="button" className="secondary-button compact" disabled={!inbox.selected.senderId || inbox.selected.allowed === null || inbox.state.cleaning || inbox.state.permissionPending.includes(inbox.selected.senderId)} onClick={() => void inbox.toggle(inbox.selected!.id)}>{inbox.selected.allowed ? <><Pause size={14} /> Pause AI</> : <><Play size={14} /> Allow AI</>}</button></div>
                 <div className="message-stream">
                   {inbox.state.historyError ? <div className="notice-card" role="alert"><div><b>Could not load messages</b><p>{inbox.state.historyError}</p><button type="button" className="secondary-button compact" onClick={() => void inbox.refresh()}>Retry</button></div></div> : null}
                   {inbox.state.olderLoading ? <p className="helper-text">Loading older messages…</p> : inbox.state.hasMore ? <button type="button" className="secondary-button compact" onClick={() => void inbox.loadOlder()}>Load older messages</button> : null}
@@ -503,6 +513,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
               </> : <div className="empty-state"><b>Select a conversation</b><p>Choose a chat from the list to read and reply.</p></div>}
             </section>
           </div>
+          </>}
         </div>
         : <div className="page-heading"><h1>{page}</h1></div>}
       </div>

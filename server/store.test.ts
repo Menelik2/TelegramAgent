@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { claimUpdate, isPersistentStoreConfigured, listEvents, recordEvent } from "./store.js";
+import { conversationId, parseConversationId, claimUpdate, isPersistentStoreConfigured, listEvents, recordEvent } from "./store.js";
 
 describe("agent store", () => {
+  it("opens conversation IDs with a tilde in the Telegram connection", () => {
+    expect(parseConversationId(conversationId("business~east", "42"))).toEqual({connectionId:"business~east", chatId:"42"});
+  });
+
   it("uses persistent Supabase only when both URL and service key are configured", () => {
     expect(typeof isPersistentStoreConfigured()).toBe("boolean");
   });

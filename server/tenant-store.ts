@@ -11,6 +11,9 @@ export class TenantSchemaError extends Error {
   }
 }
 function schemaMigration(path: string, code: string): string {
+  if (path.startsWith("tenant_accounts?") && path.includes("admin_inbox_access") && ["42703", "PGRST204"].includes(code)) {
+    return "20261105000000_admin_inbox_consent.sql";
+  }
   if (path.startsWith("rpc/tenant_ingest_with_contact")) return "20261207010000_tenant_contact_labels.sql";
   if (path.startsWith("tenant_messages?select=ai_draft") || path.startsWith("rpc/tenant_save_reply_draft")) return "20261207000000_tenant_reply_drafts.sql";
   if (path.startsWith("tenant_ai_credentials")) return "20261105000000_tenant_ai_credentials.sql";

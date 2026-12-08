@@ -126,6 +126,11 @@ beforeAll(async()=>{
     }
     if(url.hostname!=="api.telegram.org")throw new Error("Unexpected external request");
     const payload=JSON.parse(String(init.body));
+    if(url.pathname.endsWith("getChat")){
+      if(String(payload.chat_id)==="1") return json({ok:true,result:{id:1,username:"owner_one",first_name:"Owner"}});
+      if(String(payload.chat_id)==="2") return json({ok:true,result:{id:2,first_name:"Display",last_name:"Name"}});
+      return json({ok:false},400);
+    }
     if(url.pathname.endsWith("getBusinessConnection")&&unavailableConnections.has(payload.business_connection_id))return json({ok:false},400);
     if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,rights:{can_reply:!revoked&&!readOnly}}});
     if(url.pathname.endsWith("answerCallbackQuery")) return json({ok:true,result:true});
@@ -538,7 +543,15 @@ describe("automatic webhook worker",()=>{
     await connect(1); await connect(2); await ingest(1,"601");
     await request("/admin-inbox-access",1,"PUT",{enabled:true,confirmed:true});
     const users = await nativeFetch(base + "/api/agent/tenant-users?shared=1", {headers});
-    expect((await users.json()).users.map((user:{ownerId:string})=>user.ownerId)).toEqual(["1"]);
+    expect((await users.json()).users).toEqual([expect.objectContaining({ownerId:"1",ownerLabel:"@owner_one"})]);
+    const profileCalls = vi.mocked(fetch).mock.calls.filter(([url])=>String(url).endsWith("/getChat"));
+    expect(profileCalls.some(([,init])=>JSON.parse(String(init?.body)).chat_id==="2")).toBe(false);
+    await request("/admin-inbox-access",2,"PUT",{enabled:true,confirmed:true});
+    const refreshed = await (await nativeFetch(base + "/api/agent/tenant-users?shared=1", {headers})).json();
+    expect(refreshed.users).toContainEqual(expect.objectContaining({ownerId:"2",ownerLabel:"Display Name"}));
+    await db.query("update tenant_conversations set contact_label='@contact_one' where owner_id='1'");
+    const inbox = await (await nativeFetch(base + "/api/agent/tenant-inbox/1",{headers})).json();
+    expect(inbox.conversations).toEqual([expect.objectContaining({chat_id:"42", contact_label:"@contact_one"})]);
     const thread = base + "/api/agent/tenant-inbox/1/messages?connection=c1&chat=42";
     expect((await (await nativeFetch(thread,{headers})).json()).messages[0].body).toBe("private-for-1");
     await request("/admin-inbox-access",1,"PUT",{enabled:false});

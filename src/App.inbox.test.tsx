@@ -34,16 +34,18 @@ describe("Workspace / Inbox controls",()=>{
       const url = new URL(String(input), "http://test");
       if (url.pathname === "/api/status") return json({ok:true, multiUser:true, automationEnabled:false});
       if (url.pathname === "/api/agent/tenant-users" && url.searchParams.get("shared") === "1")
-        return json({ users:[{ ownerId:"123", adminInboxAccess:true, connections:1, readyConnections:1 }] });
-      if (url.pathname === "/api/agent/tenant-inbox/123") return json({conversations:[{connection_id:"c1",chat_id:"456",last_at:"2026-12-01"}]});
+        return json({ users:[{ ownerId:"123", ownerLabel:"@business_owner", adminInboxAccess:true, connections:1, readyConnections:1 }] });
+      if (url.pathname === "/api/agent/tenant-inbox/123") return json({conversations:[{connection_id:"c1",chat_id:"456",contact_label:"@contact_name",last_at:"2026-12-01"}]});
       if (url.pathname === "/api/agent/tenant-inbox/123/messages") return json({messages:[{id:1,body:sharedText,direction:"incoming",created_at:"2026-12-01"}]});
       return workspaceFetch(input, init);
     });
     render(<App/>);
     fireEvent.click(screen.getByRole("button", {name:"Inbox"}));
     fireEvent.click(await screen.findByRole("button", {name:"View inbox"}));
-    fireEvent.click(await screen.findByRole("button", {name:/Chat 456/}));
+    fireEvent.click(await screen.findByRole("button", {name:/@contact_name/}));
     await screen.findByText("Shared message");
+    expect(screen.getByRole("heading", {name:"@contact_name"})).toBeTruthy();
+    expect(screen.getByRole("region", {name:"Stored inbox for @business_owner"})).toBeTruthy();
     expect(screen.queryByRole("textbox", {name:"Reply message"})).toBeNull();
     sharedText = "Updated shared message";
     fireEvent.click(screen.getByRole("button", {name:"Refresh connected users"}));

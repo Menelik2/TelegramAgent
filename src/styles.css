@@ -799,6 +799,7 @@ a { color: var(--brand-soft); }
   text-align: left;
   cursor: pointer;
 }
+.tenant-user-details b, .support-inbox-header p, .support-thread b, .support-chat-heading h3 { overflow-wrap: anywhere; }
 .support-thread svg { flex: none; color: var(--brand); }
 .support-thread small { display: block; margin-top: 2px; color: var(--text-secondary); }
 .support-thread:hover, .support-thread[aria-current="true"] { background: var(--brand-dim); }

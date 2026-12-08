@@ -19,6 +19,7 @@ async function readJson(response: Response): Promise<Record<string, any>> {
 
 type AdminTenant = {
   ownerId: string;
+  ownerLabel?: string | null;
   automationEnabled: boolean;
   consentGiven: boolean;
   adminInboxAccess?: boolean;
@@ -35,7 +36,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
   const [hasMore, setHasMore] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [viewOwner, setViewOwner] = useState("");
-  const [threads, setThreads] = useState<Array<{ connection_id: string; chat_id: string; last_at: string }>>([]);
+  const [threads, setThreads] = useState<Array<{ connection_id: string; chat_id: string; last_at: string; contact_label?: string | null }>>([]);
   const [viewChat, setViewChat] = useState("");
   const [viewConnection, setViewConnection] = useState("");
   const [supportMessages, setSupportMessages] = useState<Array<{ id: number; body: string; direction: string; created_at: string }>>([]);
@@ -44,6 +45,9 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
   const inboxHeading = useRef<HTMLHeadingElement>(null);
   const inboxTrigger = useRef<HTMLButtonElement | null>(null);
   const supportRequest = useRef(0);
+
+  const ownerLabel = users.find(user => user.ownerId === viewOwner)?.ownerLabel || "Name unavailable";
+  const selectedThread = threads.find(thread => thread.chat_id === viewChat && thread.connection_id === viewConnection);
 
   const openSupport = async (ownerId: string) => {
     const requestId = ++supportRequest.current;
@@ -180,11 +184,11 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
       ) : null}
 
       {viewOwner && (
-        <section className="panel support-inbox-panel" aria-label={`Stored inbox for Telegram ID ${viewOwner}`}>
+        <section className="panel support-inbox-panel" aria-label={`Stored inbox for ${ownerLabel}`}>
           <header className="support-inbox-header">
             <div>
               <h2 tabIndex={-1} ref={inboxHeading}>Stored inbox</h2>
-              <p>Telegram ID {viewOwner}</p>
+              <p>{ownerLabel}</p>
             </div>
             <span className="support-read-only"><LockKeyhole size={14} aria-hidden /> Read-only · Access logged</span>
             <button className="secondary-button compact" onClick={closeSupport}>
@@ -200,7 +204,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
                   <button className="support-thread" aria-current={selected || undefined}
                     key={thread.connection_id + "~" + thread.chat_id} onClick={() => void openThread(thread)}>
                     <MessageSquare size={16} aria-hidden />
-                    <span><b>Chat {thread.chat_id}</b><small>{new Date(thread.last_at).toLocaleDateString()}</small></span>
+                    <span><b>{thread.contact_label || "Unnamed contact"}</b><small>{new Date(thread.last_at).toLocaleDateString()}</small></span>
                   </button>
                 );
               })}
@@ -219,7 +223,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
                     setSupportError("");
                     setSupportLoading(false);
                   }}><ArrowLeft size={15} aria-hidden /> Conversations</button>
-                  <h3>Chat {viewChat}</h3>
+                  <h3>{selectedThread?.contact_label || "Unnamed contact"}</h3>
                 </div>
               )}
               {supportLoading ? (
@@ -278,7 +282,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
               <Users size={18} />
             </div>
             <div className="tenant-user-details">
-              <b>Telegram ID {user.ownerId}</b>
+              <b>{user.ownerLabel || (sharedOnly || user.adminInboxAccess ? "Name unavailable" : `Telegram ID ${user.ownerId}`)}</b>
               <span>Registered {user.registeredAt ? new Date(user.registeredAt).toLocaleDateString() : "—"}</span>
             </div>
             <div className="tenant-user-status">

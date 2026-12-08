@@ -10,7 +10,7 @@ it("opens a shared inbox for reading and returns focus to the account", async ()
     if (path.startsWith("/api/agent/tenant-users")) {
       return Response.json({ users: [
         { ownerId: "41", adminInboxAccess: false },
-        { ownerId: "42", adminInboxAccess: true },
+        { ownerId: "42", ownerLabel:"@shared_owner", adminInboxAccess: true },
       ] });
     }
     if (path === "/api/agent/tenant-inbox/42") {
@@ -31,8 +31,12 @@ it("opens a shared inbox for reading and returns focus to the account", async ()
   expect(privateInbox.disabled).toBe(true);
   fireEvent.click(sharedInbox);
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Stored inbox" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Chat 77/ }));
+  expect(screen.getByRole("region", {name:"Stored inbox for @shared_owner"})).toBeTruthy();
+  expect(screen.queryByText(/Telegram ID 42/)).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: /Unnamed contact/ }));
   expect(await screen.findByText("Stored message")).toBeTruthy();
+  expect(screen.getByRole("heading", {name:"Unnamed contact"})).toBeTruthy();
+  expect(screen.queryByText(/Chat 77/)).toBeNull();
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Back to accounts" }));
   expect(screen.queryByText("Stored message")).toBeNull();

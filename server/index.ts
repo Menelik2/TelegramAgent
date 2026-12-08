@@ -11,7 +11,7 @@ import { claimUpdate, clearStoredInboxHistory, getLastActivityAt, isPersistentSt
 import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact } from "./profile-store.js";
 
 import { multiUserEnabled, tenantWebhook } from "./tenant-agent.js";
-import { registerAdminInboxRoutes } from "./admin-inbox.js";
+import { registerAdminInboxRoutes, sharedOwnerLabels } from "./admin-inbox.js";
 import { scheduleTenantQueue } from "./tenant-queue.js";
 import { tenantRouter, tenantWorker } from "./tenant-routes.js";
 import { tenantDb, TenantSchemaError } from "./tenant-store.js";
@@ -381,18 +381,21 @@ app.get("/api/agent/tenant-users", async (req, res) => {
     const page = users.slice(0, 50);
     const ownerFilter = page.map(user => user.owner_id).filter(id => /^[1-9][0-9]{0,19}$/.test(id));
     const connections = ownerFilter.length
-      ? await tenantDb<Array<{ owner_id: string; enabled: boolean; can_reply: boolean }>>(
-          `tenant_connections?select=owner_id,enabled,can_reply&owner_id=in.(${ownerFilter.join(",")})&limit=1000`
+      ? await tenantDb<Array<{ id: string; owner_id: string; enabled: boolean; can_reply: boolean }>>(
+          `tenant_connections?select=id,owner_id,enabled,can_reply&owner_id=in.(${ownerFilter.join(",")})&limit=1000`
         ) : [];
     const counts = new Map<string, { total: number; ready: number }>();
+    const profileConnections = new Map<string, string>();
     for (const connection of connections) {
+      if (connection.enabled) profileConnections.set(connection.owner_id, connection.id);
       const current = counts.get(connection.owner_id) || { total: 0, ready: 0 };
       current.total++;
       if (connection.enabled && connection.can_reply) current.ready++;
       counts.set(connection.owner_id, current);
     }
+    const labels = await sharedOwnerLabels(page.filter(user => user.admin_inbox_access).map(user => user.owner_id), profileConnections);
     return res.json({ ok: true, enabled: true, users: page.map(user => ({
-      ownerId: user.owner_id, automationEnabled: user.enabled, consentGiven: Boolean(user.consent_at),
+      ownerId: user.owner_id, ownerLabel: labels.get(user.owner_id) ?? null, automationEnabled: user.enabled, consentGiven: Boolean(user.consent_at),
       adminInboxAccess: user.admin_inbox_access === true,
       registeredAt: user.created_at, connections: counts.get(user.owner_id)?.total || 0,
       readyConnections: counts.get(user.owner_id)?.ready || 0

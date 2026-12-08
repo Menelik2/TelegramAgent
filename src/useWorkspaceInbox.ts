@@ -88,7 +88,7 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
           loading: false,
           revision: s.revision + 1,
           cleanupResult: afterCleanup && inbox.conversations?.some((c: { messageCount?: number }) => c.messageCount === 0)
-            ? { role: "alert", text: "Stored messages were cleared, but empty conversation entries remain. Check the Supabase cleanup migration 20261114000000_clear_inbox_conversations.sql." }
+            ? { role: "alert", text: "Stored messages were cleared, but empty conversation entries remain. Check the Supabase cleanup migration 20261208010000_workspace_inbox_cleanup.sql." }
             : s.cleanupResult,
           multiUser: inbox.multiUser === true,
           error: ""

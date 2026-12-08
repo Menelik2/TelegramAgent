@@ -20,6 +20,7 @@ let base: string;
 let store: typeof import("./store.js");
 let ownerIds = ["1"];
 let failStorage = false;
+let cleanupRpcError: {code: string; message: string} | null = null;
 let failDelivery = false;
 let failCopy = false;
 let business = { id: "business-a", is_enabled: true, user: { id: 1 }, rights: { can_reply: true } };
@@ -43,6 +44,8 @@ beforeAll(async () => {
   await db.exec("insert into agent_messages (business_connection_id,chat_id,direction,message_text) values ('direct','99','incoming','legacy')");
   await db.exec(await readFile("supabase/migrations/20261104000000_inbox_conversations.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/20261114000000_clear_inbox_conversations.sql", "utf8"));
+  await db.exec(await readFile("supabase/migrations/20261208010000_workspace_inbox_cleanup.sql", "utf8"));
+  expect((await db.query("select * from agent_messages")).rows).toHaveLength(1);
   expect((await db.query("select * from agent_conversations")).rows).toHaveLength(1);
   vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -60,6 +63,7 @@ beforeAll(async () => {
     if (resource === "agent_events") return json([]);
     if (resource === "agent_owner_ids") return json([]);
     if (resource === "rpc/clear_agent_message_history") {
+      if (cleanupRpcError) return json(cleanupRpcError,400);
       try { const result = await db.query<{ count: number }>("select clear_agent_message_history()::int as count"); return json(result.rows[0].count); }
       catch { return json({}, 500); }
     }
@@ -95,6 +99,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.exec("truncate agent_messages, agent_conversations");
   failStorage = failDelivery = failCopy = false;
+  cleanupRpcError = null;
   sent = [];
   ownerIds = ["1"];
   business = { id: "business-a", is_enabled: true, user: { id: 1 }, rights: { can_reply: true } };
@@ -106,6 +111,27 @@ afterAll(async () => {
 });
 
 describe("inbox cleanup", () => {
+  it("qualifies both workspace deletes for Supabase safe-update mode", async () => {
+    const {rows} = await db.query<{sql:string}>("select pg_get_functiondef('public.clear_agent_message_history()'::regprocedure) as sql");
+    const deletes = rows[0].sql.match(/delete from public\.[^;]+;/gi);
+    expect(deletes).toEqual([
+      "delete from public.agent_messages where id is not null;",
+      "delete from public.agent_conversations where business_connection_id is not null;"
+    ]);
+  });
+  it.each([
+    {code:"21000", message:"DELETE requires a WHERE clause", expected:"20261208010000_workspace_inbox_cleanup.sql"},
+    {code:"P0001", message:"private database detail", expected:"HTTP 400, P0001"},
+    {code:"42501", message:"private database detail", expected:"denied permission"}
+  ])("identifies the cleanup error for $code without exposing database details", async ({code,message,expected}) => {
+    cleanupRpcError = {code,message};
+    const res = await request("/api/inbox/history", "DELETE");
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body.error).toContain(expected);
+    expect(body.error).not.toContain("private database detail");
+    expect(body.ok).toBe(false);
+  });
   it("clears stored messages and conversation rows without contacting Telegram", async () => {
     await store.recordMessage(message());
     await store.recordMessage(message("business-a"));
@@ -178,11 +204,11 @@ describe("inbox cleanup", () => {
   });
   it("rolls back a database cleanup failure and denies anonymous SQL access", async () => {
     await store.recordMessage(message());
-    await db.exec("create function reject_test_delete() returns trigger language plpgsql as $$ begin raise exception 'simulated failure'; end $$; create trigger reject_test_delete before delete on agent_messages for each row execute function reject_test_delete();");
+    await db.exec("create function reject_test_delete() returns trigger language plpgsql as $$ begin raise exception 'simulated failure'; end $$; create trigger reject_test_delete before delete on agent_conversations for each row execute function reject_test_delete();");
     try {
       await expect(store.clearStoredInboxHistory()).rejects.toThrow("cleanup failed");
       expect((await store.listInbox())[0].messageCount).toBe(1);
-    } finally { await db.exec("drop trigger reject_test_delete on agent_messages; drop function reject_test_delete();"); }
+    } finally { await db.exec("drop trigger reject_test_delete on agent_conversations; drop function reject_test_delete();"); }
     await db.exec("set role anon");
     try {
       await expect(db.query("select clear_agent_message_history()" )).rejects.toThrow(/permission denied/);

@@ -228,8 +228,21 @@ export async function clearStoredInboxHistory(): Promise<number> {
   const response = await supabaseRequest("rpc/clear_agent_message_history", {
     method: "POST", body: "{}"
   });
-  if (response.status === 404) throw new Error("The workspace cleanup function is missing. Apply 20261114000000_clear_inbox_conversations.sql after the inbox metadata migration in Supabase.");
-  if (!response.ok) throw new Error(`Supabase inbox cleanup failed (${response.status}).`);
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    // Report diagnostic codes. Database details and hints may include private row data.
+    const code = typeof failure?.code === "string" && /^(?:[A-Z0-9]{5}|PGRST[0-9]{3})$/.test(failure.code) ? failure.code : "";
+    const migration = "20261208010000_workspace_inbox_cleanup.sql";
+    if (typeof failure?.message === "string" && /DELETE requires a WHERE clause/i.test(failure.message)) {
+      throw new Error(`Supabase blocked an unfiltered inbox deletion. Apply ${migration} in the Supabase SQL Editor, then retry Clear inbox.`);
+    }
+    if (code === "PGRST202" || code === "42883" || (response.status === 404 && !code)) {
+      throw new Error(`The workspace cleanup function is unavailable. Apply ${migration} after the inbox metadata migration in Supabase.`);
+    }
+    if (code === "42P01") throw new Error(`A workspace inbox table is missing. Check the live inbox and conversation metadata migrations before applying ${migration}.`);
+    if (code === "42501") throw new Error(`Supabase denied permission to clear the workspace inbox (42501). Check the server's service role and cleanup function grants.`);
+    throw new Error(`Supabase inbox cleanup failed (HTTP ${response.status}${code ? `, ${code}` : ""}). Check the Supabase database logs for this request.`);
+  }
   const count: unknown = await response.json();
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid inbox cleanup result.");
   return count;

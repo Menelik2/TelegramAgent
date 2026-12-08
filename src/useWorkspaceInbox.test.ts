@@ -143,7 +143,7 @@ describe("Workspace inbox behavior",()=>{
       await cleaning;
     });
     expect(result.current.state.cleaning).toBe(false);
-    expect(result.current.state.cleanupResult?.text).toContain("20261114000000_clear_inbox_conversations.sql");
+    expect(result.current.state.cleanupResult?.text).toContain("20261208010000_workspace_inbox_cleanup.sql");
   });
   it("keeps cached history when a 200 response omits deletion confirmation", async () => {
     const normal=vi.mocked(fetch).getMockImplementation()!;

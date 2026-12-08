@@ -25,6 +25,7 @@ function signed(id:number,date=Math.floor(Date.now()/1000)) {
 }
 const nativeFetch=globalThis.fetch;
 let db:PGlite, server:Server, base:string;
+let loseDeliveryResponse = false;
 let delayGate:Promise<void>|undefined;
 let missingResource="";
 let sent:Record<string,unknown>[]=[], revoked=false, readOnly=false, brokenStorage=false;
@@ -109,6 +110,7 @@ beforeAll(async()=>{
   await db.exec(await readFile("supabase/migrations/20261113000000_read_only_business_inbox.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261207000000_tenant_reply_drafts.sql","utf8"));
   await db.exec(await readFile("supabase/migrations/20261207010000_tenant_contact_labels.sql","utf8"));
+  await db.exec(await readFile("supabase/migrations/20261208000000_tenant_auto_send.sql","utf8"));
   vi.stubGlobal("fetch",vi.fn(async(input:string|URL|Request,init:RequestInit={})=>{
     const url=new URL(String(input));
     if(url.hostname==="tenant-storage.test") {
@@ -128,7 +130,7 @@ beforeAll(async()=>{
     if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,rights:{can_reply:!revoked&&!readOnly}}});
     if(url.pathname.endsWith("answerCallbackQuery")) return json({ok:true,result:true});
     if(url.pathname.endsWith("sendMessage")){
-      sent.push(payload);return json({ok:true,result:{message_id:101}});
+      sent.push(payload); if (loseDeliveryResponse) throw new Error("Lost response"); return json({ok:true,result:{message_id:101}});
     }
     throw new Error("Unexpected Telegram method");
   }));
@@ -138,12 +140,60 @@ beforeEach(async()=>{
   await db.exec("truncate tenant_accounts,tenant_connections,tenant_conversations,tenant_messages,tenant_jobs,tenant_daily_usage,tenant_control_updates cascade");
   missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
   vi.stubEnv("TENANT_DAILY_REPLY_LIMIT", "100");
-  sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
+  loseDeliveryResponse=false;sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
   unavailableConnections.clear();vi.mocked(isAiConfigured).mockReturnValue(true);vi.stubEnv("CRON_SECRET","x".repeat(40));vi.stubEnv("APP_BASE_URL","https://app.test");vi.stubEnv("VERCEL_URL","");
   vi.mocked(generateReply).mockReset().mockResolvedValue("Test reply");
 });
 afterEach(async()=>{await Promise.all(vi.mocked(waitUntil).mock.calls.map(call=>call[0]));});
 afterAll(async()=>{if(server)await new Promise<void>(resolve=>server.close(()=>resolve()));if(db)await db.close();vi.unstubAllGlobals();vi.unstubAllEnvs();});
+
+describe("opt-in automatic delivery", () => {
+  const auto = (enabled: boolean, who = 1) => request("/inbox/ai", who, "PUT", {connection:"c1",chat:"42",allowed:true,autoSend:enabled});
+  it("sends once for new jobs and adapts to the owner's recent dashboard replies", async () => {
+    await connect(1); await connect(2);
+    await ingest(1,"101");
+    expect((await auto(true,2)).status).toBe(404);
+    expect((await auto(true)).status).toBe(200);
+    await processTenantJob(await claim());
+    expect(sent).toEqual([]);
+    await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"Cheers, see you soon"});
+    await ingest(1,"102");
+    const job=await claim();
+    await processTenantJob(job);
+    await processTenantJob(job);
+    expect(sent.map(m=>m.text)).toEqual(["Cheers, see you soon","Test reply"]);
+    expect(sent[1]).toMatchObject({business_connection_id:"c1",chat_id:"42"});
+    const context=vi.mocked(generateReply).mock.calls.at(-1)![0].recentContext!;
+    expect(context).toContain(JSON.stringify({author:"Owner writing example",text:"Cheers, see you soon"}));
+    expect((await db.query("select status from tenant_jobs where update_id='102'")).rows).toEqual([{status:"sent"}]);
+    expect((await db.query("select body from tenant_messages where ai_generated")).rows).toEqual([{body:"Test reply"}]);
+  });
+  it("respects switching to drafts during generation and pausing an account", async () => {
+    await connect(1); await auto(true); await ingest(1,"201");
+    vi.mocked(generateReply).mockImplementationOnce(async()=>{await auto(false);return "Review me";});
+    await processTenantJob(await claim());
+    expect(sent).toEqual([]);
+    expect((await db.query("select ai_draft from tenant_messages")).rows).toEqual([{ai_draft:"Review me"}]);
+    await auto(true); await request("/automation",1,"PUT",{enabled:false});
+    expect((await db.query("select auto_send_since from tenant_conversations")).rows).toEqual([{auto_send_since:null}]);
+  });
+  it.each(["budget","owner replied","escalated","revoked"])("withholds automatic delivery when %s", async reason => {
+    await connect(1); await auto(true); await ingest(1,"401");
+    if (reason === "budget") await db.exec("update tenant_daily_usage set used=100");
+    if (reason === "escalated") vi.mocked(generateReply).mockResolvedValue("[ESCALATE]");
+    if (reason === "revoked") revoked=true;
+    if (reason === "owner replied") await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"Already answered"});
+    await processTenantJob(await claim());
+    expect(sent.map(m=>m.text)).toEqual(reason === "owner replied" ? ["Already answered"] : []);
+  });
+  it("does not retry an uncertain Telegram delivery", async () => {
+    await connect(1); await auto(true); await ingest(1,"301");
+    loseDeliveryResponse=true;
+    const job=await claim(); await processTenantJob(job); await processTenantJob(job);
+    expect(sent).toHaveLength(1);
+    expect((await db.query("select status from tenant_jobs")).rows).toEqual([{status:"uncertain"}]);
+  });
+});
 
 describe("private bot control routing",()=>{
   it("ignores ordinary private messages without registering an account or sending setup replies",async()=>{

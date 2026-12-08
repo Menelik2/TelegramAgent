@@ -99,18 +99,25 @@ tenantRouter.put("/manual-inbox", route(async (req, res) => {
 }));
 
 tenantRouter.put("/inbox/ai", route(async (req, res) => {
-  const { connection, chat, allowed } = req.body || {};
+  const { connection, chat, allowed, autoSend } = req.body || {};
   if (typeof connection !== "string" || !connection || connection.length > 256 ||
-      typeof chat !== "string" || !/^[1-9]\d{0,19}$/.test(chat) || typeof allowed !== "boolean") {
+      typeof chat !== "string" || !/^[1-9]\d{0,19}$/.test(chat) || typeof allowed !== "boolean" || (autoSend !== undefined && (typeof autoSend !== "boolean" || !allowed))) {
     return res.status(400).json({ error: "Choose a conversation and its reply mode." });
   }
   const id = owner(res);
   const rows = await tenantDb<Array<{ ai_allowed?: boolean }>>(`tenant_conversations?owner_id=${eq(id)}&connection_id=${eq(connection)}&chat_id=${eq(chat)}&limit=1`);
   if (!rows.length) return res.status(404).json({ error: "Conversation not found." });
   if (typeof rows[0].ai_allowed !== "boolean") throw new TenantSchemaError("20261105010000_tenant_chat_ai.sql");
-  if (allowed) {
+  if (allowed && autoSend !== false) {
     if (!(await tenantAccount(id)).consent_at) return res.status(409).json({ error: "Enable automatic replies in settings to give AI processing consent first." });
     if (!(await verifyTenantConnection(id, connection))) return res.status(403).json({ error: "Telegram reply permission is unavailable for this connection." });
+  }
+  if (autoSend !== undefined) {
+    const saved = await tenantDb<boolean>("rpc/tenant_set_auto_send", "POST", {
+      p_owner: id, p_connection: connection, p_chat: chat, p_enabled: autoSend
+    });
+    if (!saved) return res.status(409).json({ error: "Enable AI for this account and chat before turning on automatic sending." });
+    return res.json({ connection, chat, allowed: rows[0].ai_allowed, autoSend });
   }
   const saved = await tenantDb<boolean>("rpc/tenant_set_chat_ai", "POST", {
     p_owner: id, p_connection: connection, p_chat: chat, p_allowed: allowed
@@ -166,7 +173,7 @@ tenantRouter.get("/inbox", route(async (req, res) => {
   if (!Number.isSafeInteger(offset) || offset < 0) return res.status(400).json({ error: "Invalid page." });
   const search = String(req.query.q || "").trim();
   if (search && !/^\d{1,20}$/.test(search)) return res.status(400).json({ error: "Search using a numeric chat ID." });
-  type InboxRow = { owner_id: string; connection_id: string; chat_id: string; last_at: string; contact_label?: string | null; ai_allowed?: boolean; tenant_messages: Pick<TenantMessage,"body"|"direction"|"created_at">[] };
+  type InboxRow = { owner_id: string; connection_id: string; chat_id: string; last_at: string; contact_label?: string | null; ai_allowed?: boolean; auto_send_since?: string | null; tenant_messages: Pick<TenantMessage,"body"|"direction"|"created_at">[] };
   // The composite foreign key includes owner + connection + chat. Previews come from
   // removable copies, never from additional permanent personal-data storage.
   const listPath = `tenant_conversations?select=*,tenant_messages(body,direction,created_at)&owner_id=${eq(owner(res))}${search ? `&chat_id=like.*${search}*` : ""}&order=last_at.desc,connection_id.asc,chat_id.asc&limit=101&offset=${offset}&tenant_messages.order=id.desc&tenant_messages.limit=1`;
@@ -182,8 +189,8 @@ tenantRouter.get("/inbox", route(async (req, res) => {
     );
     rows = plain.map(row => ({ ...row, tenant_messages: [] }));
   }
-  const conversations = rows.slice(0,100).map(({ owner_id, connection_id, chat_id, last_at, contact_label, ai_allowed, tenant_messages }) => ({
-    owner_id, connection_id, chat_id, last_at, contact_label: contact_label ?? null, ai_allowed: ai_allowed ?? null, last_message: tenant_messages[0]?.body.slice(0,160) ?? null,
+  const conversations = rows.slice(0,100).map(({ owner_id, connection_id, chat_id, last_at, contact_label, ai_allowed, auto_send_since, tenant_messages }) => ({
+    owner_id, connection_id, chat_id, last_at, contact_label: contact_label ?? null, ai_allowed: ai_allowed ?? null, auto_send: auto_send_since === undefined ? null : Boolean(auto_send_since), last_message: tenant_messages[0]?.body.slice(0,160) ?? null,
     last_direction: tenant_messages[0]?.direction ?? null, last_message_at: tenant_messages[0]?.created_at ?? null
   }));
   return res.json({ conversations, hasMore: rows.length > 100, nextOffset: rows.length > 100 ? offset + 100 : null });

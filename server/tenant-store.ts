@@ -1,7 +1,7 @@
 import { checkOperationDeadline, operationSignal } from "./operation-deadline.js";
 export type TenantAccount = { owner_id: string; enabled: boolean; consent_at: string | null; tone: string; language: string };
 export type TenantConnection = { id: string; owner_id: string; enabled: boolean; can_reply: boolean };
-export type TenantMessage = { id: number; owner_id: string; connection_id: string; chat_id: string; body: string; direction: "incoming" | "outgoing"; created_at: string };
+export type TenantMessage = { id: number; owner_id: string; connection_id: string; chat_id: string; body: string; ai_generated?: boolean; direction: "incoming" | "outgoing"; created_at: string };
 export type TenantJob = { update_id: string; owner_id: string; connection_id: string; chat_id: string; message_id: number | null; status: string };
 export const eq = (value: string) => "eq." + encodeURIComponent(value);
 export class TenantSchemaError extends Error {
@@ -11,6 +11,7 @@ export class TenantSchemaError extends Error {
   }
 }
 function schemaMigration(path: string, code: string): string {
+  if (path.startsWith("rpc/tenant_set_auto_send") || path.startsWith("rpc/tenant_claim_auto_send") || path.startsWith("rpc/tenant_complete_auto_send")) return "20261208000000_tenant_auto_send.sql";
   if (path.startsWith("tenant_accounts?") && path.includes("admin_inbox_access") && ["42703", "PGRST204"].includes(code)) {
     return "20261105000000_admin_inbox_consent.sql";
   }
@@ -63,7 +64,7 @@ export async function tenantAiHistory(job: TenantJob): Promise<TenantMessage[]> 
   return tenantDb<TenantMessage[]>(`tenant_messages?owner_id=${eq(job.owner_id)}&connection_id=${eq(job.connection_id)}&chat_id=${eq(job.chat_id)}&ai_context=eq.true&id=lt.${job.message_id}&order=created_at.desc,id.desc&limit=20`);
 }
 export async function tenantFinish(job: TenantJob, status: string): Promise<void> {
-  await tenantDb("tenant_jobs?owner_id=" + eq(job.owner_id) + "&update_id=" + eq(job.update_id) + "&status=in.(processing,sending)", "PATCH", { status });
+  await tenantDb("tenant_jobs?owner_id=" + eq(job.owner_id) + "&update_id=" + eq(job.update_id) + "&status=eq.processing", "PATCH", { status });
 }
 
 /** Check the draft schema without accessing any stored messages. */

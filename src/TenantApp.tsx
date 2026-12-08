@@ -498,9 +498,7 @@ export default function TenantApp() {
                       {!profile.account.consent_at && !consent
                         ? "Agree to AI processing above to enable AI drafts. "
                         : ""}
-                      Choose Allow AI in each chat where you want drafts. Review,
-                      edit, and send them from the inbox. AI
-                      availability and Telegram permissions still apply.
+                      Choose Allow AI in a chat to get drafts. Choose Send automatically in that chat to deliver new replies directly. Pausing the account resets automatic sending to drafts.
                     </p>
                     <button
                       className="tenant-secondary"

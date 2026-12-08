@@ -6,6 +6,7 @@ export type TenantConversation = {
   contact_label?: string | null;
   last_at: string;
   ai_allowed?: boolean | null;
+  auto_send?: boolean | null;
   last_message?: string | null;
   last_direction?: string | null;
   last_message_at?: string | null;
@@ -14,6 +15,7 @@ export type InboxMessage = {
   id: number;
   body: string;
   ai_draft?: string | null;
+  ai_generated?: boolean;
   direction: string;
   created_at: string;
 };
@@ -77,7 +79,7 @@ export function useTenantInbox(auth: string, active: boolean) {
       listQuery: "",
       changingMode: false,
       revision: 0,
-      confirmedModes: new Map<string, { revision: number; allowed: boolean }>(),
+      confirmedModes: new Map<string, { revision: number; allowed: boolean; autoSend?: boolean | null }>(),
       sending: false,
       clearing: false,
       listPending: false,
@@ -192,7 +194,7 @@ export function useTenantInbox(auth: string, active: boolean) {
         const rows = page.conversations.map((c) => {
           const change = scope.confirmedModes.get(conversationKey(c));
           return change && change.revision > revision
-            ? { ...c, ai_allowed: change.allowed }
+            ? { ...c, ai_allowed: change.allowed, auto_send: change.autoSend }
             : c;
         });
         if (scope.selected) {
@@ -202,6 +204,7 @@ export function useTenantInbox(auth: string, active: boolean) {
             scope.selected = {
               ...scope.selected,
               ai_allowed: current.ai_allowed,
+              auto_send: current.auto_send,
               contact_label: current.contact_label,
             };
             setSelected(scope.selected);
@@ -295,6 +298,7 @@ export function useTenantInbox(auth: string, active: boolean) {
       chat_id: c.chat_id,
       last_at: c.last_at,
       ai_allowed: c.ai_allowed,
+      auto_send: c.auto_send,
       contact_label: c.contact_label,
     };
     scope.olderLoaded = false;
@@ -399,6 +403,7 @@ export function useTenantInbox(auth: string, active: boolean) {
   const setChatAi = async (
     allowed: boolean,
     chat = scope.selected,
+    autoSend?: boolean,
   ): Promise<boolean> => {
     if (!chat || scope.expired || scope.clearing || scope.changingMode)
       return false;
@@ -411,30 +416,33 @@ export function useTenantInbox(auth: string, active: boolean) {
         connection: string;
         chat: string;
         allowed: boolean;
+        autoSend?: boolean;
       }>("/inbox/ai", "PUT", {
         connection: chat.connection_id,
         chat: chat.chat_id,
         allowed,
+        autoSend,
       });
       if (!scope.alive || scope.expired) return false;
       if (
         result.connection !== chat.connection_id ||
         result.chat !== chat.chat_id ||
-        result.allowed !== allowed
+        result.allowed !== allowed || result.autoSend !== autoSend
       )
         throw new Error("Could not confirm the reply mode. Refresh the inbox.");
-      scope.confirmedModes.set(key, { revision: ++scope.revision, allowed });
+      const automatic = chat.auto_send === null ? null : allowed && (autoSend ?? Boolean(chat.auto_send));
+      scope.confirmedModes.set(key, { revision: ++scope.revision, allowed, autoSend: automatic });
       setConversations((rows) =>
         rows.map((c) =>
-          conversationKey(c) === key ? { ...c, ai_allowed: allowed } : c,
+          conversationKey(c) === key ? { ...c, ai_allowed: allowed, auto_send: automatic } : c,
         ),
       );
       if (scope.selected && conversationKey(scope.selected) === key) {
-        scope.selected = { ...scope.selected, ai_allowed: allowed };
+        scope.selected = { ...scope.selected, ai_allowed: allowed, auto_send: automatic };
         setSelected(scope.selected);
       }
       setNotice(
-        allowed
+        autoSend !== undefined ? (autoSend ? "Automatic sending enabled for this chat." : "Switched to drafts. A reply already sending may finish.") : allowed
           ? `AI allowed for new messages in chat ${chat.chat_id} when account auto-reply is on.`
           : `Chat ${chat.chat_id} is manual. A reply already sending may finish.`,
       );

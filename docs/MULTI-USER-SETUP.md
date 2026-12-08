@@ -26,12 +26,17 @@ Official references:
    migration after an incomplete setup. Existing eligible jobs and saved chat choices
    are preserved on a rerun. A Telegram send already in progress may complete.
    Apply [20261207000000_tenant_reply_drafts.sql](../supabase/migrations/20261207000000_tenant_reply_drafts.sql)
-   before deploying the draft-only worker. Eligible chats receive an AI draft in the
+   before enabling AI drafting. Eligible chats receive an AI draft in the
    dashboard. The account owner can choose **Use draft**, edit it, and select
    **Send reply** to deliver it to Telegram.
    Apply [20261207010000_tenant_contact_labels.sql](../supabase/migrations/20261207010000_tenant_contact_labels.sql)
    before deploying the webhook that records Telegram usernames and display names.
    Existing conversations receive a label when a new eligible inbox message arrives.
+   Apply [20261208000000_tenant_auto_send.sql](../supabase/migrations/20261208000000_tenant_auto_send.sql)
+   to enable optional automatic sending. In the personal Inbox, choose **Allow AI**
+   then **Send automatically** for the desired chat. Existing chats default to drafts.
+   Recent dashboard replies in that chat can guide wording while automatic sending is on.
+   Clearing stored copies removes those examples. **Switch to drafts** stops future sends.
 2. In BotFather, enable Business/Secretary support and configure your Mini App
    for `https://YOUR_DOMAIN/dashboard`. Set `APP_BASE_URL` to your HTTPS domain.
    Existing `/my-agent` links remain supported. If `APP_BASE_URL` is absent, the

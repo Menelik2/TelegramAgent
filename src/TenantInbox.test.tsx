@@ -117,7 +117,7 @@ beforeEach(() => {
       expect(url.pathname.startsWith("/api/user/")).toBe(true);
       if (url.pathname.endsWith("/inbox/ai")) {
         expect(init.method).toBe("PUT");
-        const { connection, chat, allowed } = JSON.parse(String(init.body));
+        const { connection, chat, allowed, autoSend } = JSON.parse(String(init.body));
         if (modeHold) await modeHold;
         if (modeFailure)
           return json({ error: "Could not save reply mode." }, 503);
@@ -126,7 +126,8 @@ beforeEach(() => {
         );
         if (!match) return json({ error: "Unknown chat" }, 404);
         match.ai_allowed = allowed;
-        return json({ connection, chat, allowed });
+        match.auto_send = autoSend ?? false;
+        return json({ connection, chat, allowed, autoSend });
       }
       if (url.pathname.endsWith("/inbox")) {
         if (listFailure)
@@ -252,6 +253,15 @@ describe("user inbox workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Pause AI" }));
     await screen.findByRole("button", { name: "Allow AI" });
     expect(composer().disabled).toBe(false);
+  });
+  it("switches a selected chat between drafts and automatic delivery", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("button", {name:"Allow AI"}));
+    fireEvent.click(await screen.findByRole("button", {name:"Send automatically"}));
+    await screen.findByText("Sending automatically");
+    fireEvent.click(screen.getByRole("button", {name:"Switch to drafts"}));
+    await screen.findByRole("button", {name:"Send automatically"});
+    expect(sends).toEqual([]);
   });
   it("keeps manual replies available when a mode update fails", async () => {
     await open();

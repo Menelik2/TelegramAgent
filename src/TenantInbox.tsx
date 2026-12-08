@@ -267,7 +267,7 @@ export default function TenantInbox({
                       {c.ai_allowed == null
                         ? "Mode unavailable"
                         : c.ai_allowed
-                          ? "AI allowed"
+                          ? (c.auto_send ? "Auto-send on" : "AI allowed")
                           : "Manual"}
                     </span>
                     <span title={c.connection_id}>
@@ -366,7 +366,7 @@ export default function TenantInbox({
                     ? "Per-chat AI setup pending"
                     : selected.ai_allowed
                       ? enabled
-                        ? "AI allowed"
+                        ? (selected.auto_send ? "Sending automatically" : "AI allowed")
                         : "AI allowed · account paused"
                       : "Manual replies"}
                 </span>
@@ -401,6 +401,19 @@ export default function TenantInbox({
                   </button>
                 )}
               </div>
+              {enabled && selected.ai_allowed && (
+                <div className="tenant-chat-mode">
+                  <div>
+                    <b>{selected.auto_send ? "Automatic replies" : "Reply delivery"}</b>
+                    <p>{selected.auto_send === null ? "Automatic sending needs the latest database update from your administrator." : "Automatic mode sends new replies to this chat and uses recent replies you send from this dashboard as writing examples."}</p>
+                  </div>
+                  <button className="tenant-secondary"
+                    disabled={selected.auto_send === null || clearing || inbox.changingMode !== null || (!selected.auto_send && (!replyAllowed || statusUnavailable))}
+                    onClick={() => void inbox.setChatAi(true, selected, !selected.auto_send)}>
+                    {selected.auto_send ? "Switch to drafts" : "Send automatically"}
+                  </button>
+                </div>
+              )}
               {confirmActivation && (
                 <section
                   className="tenant-activation"
@@ -522,7 +535,7 @@ export default function TenantInbox({
                         <small>
                           {m.direction === "incoming"
                             ? "Contact"
-                            : "You / agent"}
+                            : m.ai_generated ? "AI agent" : "You / agent"}
                         </small>
                         <p>{m.body}</p>
                         <footer>

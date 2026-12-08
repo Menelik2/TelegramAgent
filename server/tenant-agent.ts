@@ -8,7 +8,9 @@ import { tenantAccount, tenantDailyReplyLimit, tenantDb, tenantFinish, tenantAiH
 
 export const multiUserEnabled = () => process.env.MULTI_USER_ENABLED === "true";
 type BusinessConnection = { id: string; user: { id: number }; is_enabled: boolean; rights?: { can_reply?: boolean } };
-class TelegramOperationError extends Error {}
+class TelegramOperationError extends Error {
+  constructor(message: string, readonly rejected = false) { super(message); }
+}
 export class TenantActivationError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
 }
@@ -21,9 +23,12 @@ export async function telegramCall<T>(method: string, payload: unknown): Promise
       method: "POST", signal: operationSignal(15000), headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
     });
     const body = await response.json() as { ok?: boolean; result: T };
-    if (!response.ok || !body.ok) throw new Error("Rejected");
+    if (!response.ok || !body.ok) throw new TelegramOperationError("Telegram rejected the operation.", body.ok === false && response.status < 500);
     return body.result;
-  } catch { throw new TelegramOperationError("Telegram rejected the operation or is unavailable."); }
+  } catch (error) {
+    if (error instanceof TelegramOperationError) throw error;
+    throw new TelegramOperationError("Telegram is unavailable.");
+  }
 }
 async function syncConnection(id: string): Promise<BusinessConnection> {
   const connection = await telegramCall<BusinessConnection>("getBusinessConnection", { business_connection_id: id });
@@ -100,7 +105,7 @@ export async function tenantControls(owner: string, text: string): Promise<void>
   if (command === "/enable") {
     try {
       await saveTenantSettings(owner, { enabled: true, consent: true });
-      response = "AI drafts enabled. Open /dashboard and choose Allow AI for each chat you want the agent to draft replies for. /pause stops AI drafting. /dashboard shows your settings and reply jobs. Review and send drafts from your dashboard.";
+      response = "AI drafts enabled. Open /dashboard and choose Allow AI for each chat you want the agent to draft replies for. /pause stops AI drafting. /dashboard shows your settings and reply jobs. Review drafts in your dashboard, or choose Send automatically for an individual chat.";
     } catch (error) {
       response = error instanceof TenantActivationError || error instanceof TenantSchemaError
         ? error.message
@@ -203,6 +208,8 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
 }
 
 export async function processTenantJob(job: TenantJob): Promise<void> {
+  let sendClaimed = false;
+  let confirmedDelivery = false;
   try {
     const account = await tenantAccount(job.owner_id);
     const messages = job.message_id ? await tenantDb<TenantMessage[]>(`tenant_messages?owner_id=${eq(job.owner_id)}&connection_id=${eq(job.connection_id)}&chat_id=${eq(job.chat_id)}&ai_context=eq.true&id=eq.${job.message_id}`) : [];
@@ -223,14 +230,43 @@ export async function processTenantJob(job: TenantJob): Promise<void> {
       await tenantFinish(job, readiness === "failed" ? "failed" : "cancelled");
       return;
     }
-    const reply = await generateReply({ incomingText: message.body, tone: account.tone, language: account.language, replyLength: "natural conversation", recentContext: history.reverse().map(m => `${m.direction === "incoming" ? "Contact" : "Agent"}: ${m.body}`).join("\n").slice(-16000) }, credential ? { provider: "gemini", model: credential.model, fallbackEnabled: false, apiKey: credential.apiKey } : undefined);
+    const [conversation] = await tenantDb<Array<{ auto_send_since?: string | null }>>(
+      `tenant_conversations?owner_id=${eq(job.owner_id)}&connection_id=${eq(job.connection_id)}&chat_id=${eq(job.chat_id)}&limit=1`
+    );
+    const since = conversation?.auto_send_since;
+    const context = history.reverse().flatMap(m => {
+      if (!since) return m.direction === "incoming" ? ["Contact: " + m.body] : [];
+      if (m.direction === "outgoing" && new Date(m.created_at) < new Date(since)) return [];
+      const author = m.direction === "incoming" ? "Contact" : m.ai_generated ? "Agent" : "Owner writing example";
+      return [JSON.stringify({ author, text: m.body.slice(0, 760) })];
+    }).join("\n").slice(-16000);
+    const reply = await generateReply({ incomingText: message.body, tone: account.tone, language: account.language, replyLength: "natural conversation", recentContext: context }, credential ? { provider: "gemini", model: credential.model, fallbackEnabled: false, apiKey: credential.apiKey } : undefined);
     if (reply === "[ESCALATE]") { await tenantFinish(job, "cancelled"); return; }
-    // Store the draft only if the job is still active. The owner sends it from the dashboard.
     if (!(await tenantAccount(job.owner_id)).enabled || !(await verifyTenantConnection(job.owner_id, job.connection_id))) { await tenantFinish(job, "cancelled"); return; }
+    if (since) {
+      sendClaimed = await tenantDb<boolean>("rpc/tenant_claim_auto_send", "POST", {
+        p_owner: job.owner_id, p_update: job.update_id, p_limit: tenantDailyReplyLimit()
+      });
+      if (sendClaimed) {
+        const delivered = await telegramCall<{ message_id: number }>("sendMessage", {
+          business_connection_id: job.connection_id, chat_id: job.chat_id, text: reply
+        });
+        confirmedDelivery = true;
+        await withoutOperationDeadline(() => tenantDb("rpc/tenant_complete_auto_send", "POST", {
+          p_owner: job.owner_id, p_update: job.update_id, p_text: reply, p_telegram: delivered.message_id
+        }));
+        return;
+      }
+    }
     await tenantDb("rpc/tenant_save_reply_draft", "POST", {
       p_owner: job.owner_id, p_update: job.update_id, p_draft: reply
     });
-  } catch {
-    await withoutOperationDeadline(() => tenantFinish(job, "failed"));
+  } catch (error) {
+    if (sendClaimed) {
+      const status = confirmedDelivery ? "sent" : error instanceof TelegramOperationError && error.rejected ? "failed" : "uncertain";
+      await withoutOperationDeadline(() => tenantDb(`tenant_jobs?owner_id=${eq(job.owner_id)}&update_id=${eq(job.update_id)}&status=eq.sending`, "PATCH", { status }));
+    } else {
+      await withoutOperationDeadline(() => tenantFinish(job, "failed"));
+    }
   }
 }

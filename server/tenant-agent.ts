@@ -46,7 +46,12 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   if (input.language !== undefined) patch.language = input.language;
   if (input.enabled === true) {
     if (!current.consent_at && input.consent !== true) throw new TenantActivationError(400, "consent_required", "Agree to AI processing before enabling AI drafts.");
-    await requireTenantDraftStorage();
+    try {
+      await requireTenantDraftStorage();
+    } catch (error) {
+      if (error instanceof TenantSchemaError) throw error;
+      throw new TenantActivationError(503, "draft_storage_unavailable", "AI draft storage could not be reached. Ask the operator to check the Supabase connection, then retry /enable.");
+    }
     const connections = await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner));
     if (!connections.length) throw new TenantActivationError(409, "connection_required", "Connect this bot in Telegram’s Business/Secretary settings, select your chats and allow replies. Then try enabling again.");
     if (!isAiConfigured() && !(await tenantCredentialStatus(owner)).configured) throw new TenantActivationError(503, "ai_not_configured", "Add your own Gemini API key in your dashboard, or ask the operator to configure the shared AI provider.");
@@ -96,7 +101,11 @@ export async function tenantControls(owner: string, text: string): Promise<void>
     try {
       await saveTenantSettings(owner, { enabled: true, consent: true });
       response = "AI drafts enabled. Open /dashboard and choose Allow AI for each chat you want the agent to draft replies for. /pause stops AI drafting. /dashboard shows your settings and reply jobs. Review and send drafts from your dashboard.";
-    } catch (error) { response = error instanceof TenantActivationError ? error.message : "Could not confirm AI draft settings were saved. Use /status to check, then retry /enable. If this continues, contact the operator."; }
+    } catch (error) {
+      response = error instanceof TenantActivationError || error instanceof TenantSchemaError
+        ? error.message
+        : "Could not confirm AI draft settings were saved. Use /status to check, then retry /enable. If this continues, contact the operator.";
+    }
   } else if (command === "/pause") {
     try {
       const result = await saveTenantSettings(owner, { enabled: false });

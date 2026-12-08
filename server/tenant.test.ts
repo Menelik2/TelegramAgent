@@ -49,6 +49,7 @@ async function sqlRest(url:URL,init:RequestInit) {
     if(val.startsWith("eq."))where.push(`${ident(key)}=${bind(val.slice(3))}`);
     else if(val.startsWith("lt."))where.push(`${ident(key)}<${bind(val.slice(3))}`);
     else if(val.startsWith("like."))where.push(`${ident(key)} like ${bind(val.slice(5).replaceAll("*","%"))}`);
+    else if(val==="is.null")where.push(`${ident(key)} is null`);
     else if(val==="not.is.null")where.push(`${ident(key)} is not null`);
     else if(val.startsWith("in.("))where.push(`${ident(key)} in (${val.slice(4,-1).split(",").map(bind).join(",")})`);
     else throw new Error("Unsupported test filter "+val);
@@ -115,7 +116,11 @@ beforeAll(async()=>{
       if(brokenStorage || (brokenMessageWrites && init.method==="POST" && url.pathname.endsWith("tenant_messages")) || (brokenAccountWrites && init.method==="PATCH" && url.pathname.endsWith("tenant_accounts"))
         || (brokenJobWrites && init.method==="PATCH" && url.pathname.endsWith("tenant_jobs"))
         || (brokenConnectionWrites && url.pathname.endsWith("tenant_connect")))return json({},503);
-      return json(await sqlRest(url,init));
+      try { return json(await sqlRest(url,init)); }
+      catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "42703") return json({ code: error.code }, 400);
+        throw error;
+      }
     }
     if(url.hostname!=="api.telegram.org")throw new Error("Unexpected external request");
     const payload=JSON.parse(String(init.body));
@@ -380,6 +385,21 @@ describe("automatic reply activation",()=>{
     await connect(1);vi.mocked(isAiConfigured).mockReturnValue(false);
     const response=await request("/settings",1,"PUT",{tone:"polite",language:"Amharic"});
     expect(response.status).toBe(200);expect((await response.json()).account).toMatchObject({enabled:true,tone:"polite",language:"Amharic"});
+  });
+  it("identifies the missing draft migration for Telegram commands and buttons", async () => {
+    await connect(1, false);
+    await db.exec("alter table tenant_messages rename column ai_draft to unavailable_draft");
+    try {
+      await tenantControls("1", "/enable");
+      await tenantWebhook({update_id:202,callback_query:{id:"enable",from:{id:1},message:{chat:{type:"private",id:1}},data:"tenant:enable"}});
+      expect(sent).toHaveLength(2);
+      for (const reply of sent) expect(reply.text).toContain("20261207000000_tenant_reply_drafts.sql");
+      expect((await (await request("/me")).json()).account.enabled).toBe(false);
+    } finally {
+      await db.exec("alter table tenant_messages rename column unavailable_draft to ai_draft");
+    }
+    await tenantControls("1", "/enable");
+    expect(sent[2].text).toContain("AI drafts enabled");
   });
   it("uses the same activation checks in Telegram commands and private buttons",async()=>{
     await connect(1,false);vi.mocked(isAiConfigured).mockReturnValue(false);

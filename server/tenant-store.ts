@@ -7,7 +7,7 @@ export const eq = (value: string) => "eq." + encodeURIComponent(value);
 export class TenantSchemaError extends Error {
   readonly code = "tenant_schema_required";
   constructor(readonly migration: string, readonly databaseCode?: string) {
-    super("Your inbox database needs an update. Ask the operator to complete the database setup, then try again.");
+    super(`Your inbox database needs an update. Ask the operator to apply ${migration} in Supabase, then try again.`);
   }
 }
 function schemaMigration(path: string, code: string): string {
@@ -65,5 +65,5 @@ export async function tenantFinish(job: TenantJob, status: string): Promise<void
 
 /** Check the draft schema without accessing any stored messages. */
 export function requireTenantDraftStorage(): Promise<unknown> {
-  return tenantDb("tenant_messages?select=ai_draft&limit=0");
+  return tenantDb("tenant_messages?select=ai_draft&id=is.null&limit=1");
 }

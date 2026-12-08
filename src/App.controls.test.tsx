@@ -130,3 +130,47 @@ it("saves and deletes a memory, changes a contact permission, and previews saved
   click("Generate test reply");
   expect(await screen.findByText("Preview reply")).toBeTruthy();
 });
+
+it("shows pending and failed Overview checks and recovers on refresh", async () => {
+  let resolveStatus!: (response: Response) => void;
+  let current: () => Promise<Response> = () => new Promise(resolve => { resolveStatus = resolve; });
+  vi.stubGlobal("fetch", vi.fn(() => current()));
+  render(<App />);
+  expect(screen.getByText("Checking Telegram…")).toBeTruthy();
+  expect(screen.queryByText("Not configured")).toBeNull();
+
+  const ready = () => Response.json({ automationEnabled: false, telegramConfigured: true,
+    storageConfigured: true, aiConfigured: true, aiProvider: "test-model", lastActivityAt: "2026-12-01T10:00:00Z" });
+  resolveStatus(ready());
+  await screen.findByText("test-model");
+  expect(document.querySelector('time[datetime="2026-12-01T10:00:00.000Z"]')).toBeTruthy();
+  current = async () => Response.json({error:"Status service offline"}, {status:503});
+  click("Refresh status");
+  await screen.findByRole("alert");
+  expect(screen.queryByText("test-model")).toBeNull();
+  expect(screen.getByText("Telegram status unavailable")).toBeTruthy();
+  expect(screen.getByText(/Last successful check/)).toBeTruthy();
+
+  current = async () => ready();
+  click("Refresh status");
+  await screen.findByText("test-model");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("Open workspace inbox").disabled).toBe(true);
+});
+
+it("opens the workspace inbox from a multi-user Overview", async () => {
+  sessionStorage.setItem("dashboardApiToken", "valid");
+  const request = vi.fn(async (url: string) => {
+    if (url === "/api/status") return Response.json({multiUser:true, automationEnabled:true, telegramConfigured:true});
+    if (url === "/api/inbox") return Response.json({conversations:[], multiUser:true});
+    return Response.json({contacts:[], ownerIds:[]});
+  });
+  vi.stubGlobal("fetch", request);
+  render(<App />);
+  await screen.findByText("Personal drafts");
+  expect(screen.queryByRole("button", {name:"Pause"})).toBeNull();
+  expect(screen.getByRole("button", {name:"View connected users"})).toBeTruthy();
+  click("Open workspace inbox");
+  await screen.findByRole("heading", {name:"Workspace inbox"});
+  expect(request.mock.calls.some(([url]) => url === "/api/inbox")).toBe(true);
+});

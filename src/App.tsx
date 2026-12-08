@@ -169,6 +169,9 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
   const [automation, setAutomation] = useState<boolean | null>(null);
   const [automationBusy, setAutomationBusy] = useState(false);
   const statusRequest = useRef(0);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState("");
+  const [lastChecked, setLastChecked] = useState<Date | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [toast, setToast] = useState("");
   const [aiProvider, setAiProvider] = useState<"gemini" | "openai">("gemini");
@@ -196,19 +199,27 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
   const showSharedInbox = multiUserInbox && inboxChoice !== "workspace";
   const loadStatus = async () => {
     const seq = ++statusRequest.current;
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    setStatusLoading(true);
     try {
-      const response = await apiRequest("/api/status");
+      const response = await apiRequest("/api/status", { cache: "no-store", signal: controller.signal });
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Status failed");
       if (seq === statusRequest.current) {
+        setStatusError("");
+        setLastChecked(new Date());
         setStatus(data as Status);
         setAutomation(typeof data.automationEnabled === "boolean" ? data.automationEnabled : null);
       }
     } catch (error) {
       if (seq === statusRequest.current) {
         setAutomation(null);
-        flash(error instanceof Error ? error.message : "Status failed");
+        setStatusError(controller.signal.aborted ? "The status check timed out." : error instanceof Error ? error.message : "Status unavailable.");
       }
+    } finally {
+      window.clearTimeout(timeout);
+      if (seq === statusRequest.current) setStatusLoading(false);
     }
   };
   const verifyToken = async () => {
@@ -233,7 +244,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
     <button className="secondary-button compact" disabled={!tokenInput.trim() || verifying}>{verifying ? "Verifying…" : "Verify & refresh status"}</button>
     {dashboardToken && <button className="text-link" type="button" disabled={verifying} onClick={() => applyToken("")}>Disconnect</button>}
   </form>;
-  useEffect(() => { void loadStatus(); const t = window.setInterval(() => void loadStatus(), 30000); return () => window.clearInterval(t); }, [dashboardToken]);
+  useEffect(() => { void loadStatus(); const t = window.setInterval(() => void loadStatus(), 30000); return () => { window.clearInterval(t); statusRequest.current++; }; }, [dashboardToken]);
   useEffect(() => {
     if (!dashboardToken) return;
     let active = true;
@@ -273,6 +284,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
     if (automation === null || automationBusy) return;
     setAutomationBusy(true);
     ++statusRequest.current;
+    setStatusLoading(false);
     const path = automation ? "/api/agent/pause" : "/api/agent/resume";
     apiRequest(path, { method: "POST" }).then(async r => {
       const d = await readJson(r);
@@ -286,6 +298,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
     if (!dashboardToken || automationBusy) return;
     setAutomationBusy(true);
     ++statusRequest.current;
+    setStatusLoading(false);
     apiRequest("/api/agent/emergency-stop", { method: "POST" }).then(async r => {
       const d = await readJson(r);
       if (!r.ok) throw new Error(d.error || "Failed");
@@ -330,6 +343,13 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
     }
     return list;
   }, [contacts, query]);
+  const reported = statusError ? null : status;
+  const missingStatus = statusLoading && !lastChecked ? "Checking…" : "Unavailable";
+  const configured = (value?: boolean) => typeof value === "boolean" ? (value ? "Configured" : "Not configured") : missingStatus;
+  const activity = reported?.lastActivityAt ? new Date(reported.lastActivityAt) : null;
+  const telegramLabel = typeof reported?.telegramConfigured === "boolean"
+    ? (reported.telegramConfigured ? "Telegram configured" : "Telegram setup needed")
+    : (statusLoading && !lastChecked ? "Checking Telegram…" : "Telegram status unavailable");
   return (
   <div className="app-shell">
     <aside className="sidebar">
@@ -346,21 +366,30 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
       </div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><div className="crumb">Workspace / <b>{page}</b></div><div className="connection-pill"><span className={"dot " + (status?.telegramConfigured ? "green" : "amber")}></span>{status?.telegramConfigured ? "Telegram connected" : "Telegram not connected"}</div></header>
+      <header className="topbar"><div className="crumb">Workspace / <b>{page}</b></div><div className="connection-pill"><span className={"dot " + (reported?.telegramConfigured ? "green" : "amber")}></span>{telegramLabel}</div></header>
       <div className="content">
         {page === "Overview" ? <div>
-          <div className="page-heading"><div><div className="eyebrow">Control</div><h1>Overview</h1><p>Live agent health and automation.</p></div></div>
-          {!dashboardToken ? <div className="notice-card"><ShieldCheck size={18} /><div><b>Dashboard token required</b><p>Paste DASHBOARD_API_TOKEN in the sidebar or Settings to load live data.</p></div></div> : null}
-          <div className="stats-grid">
-            <div className="stat-card"><div className="stat-label">Automation</div><div className="stat-value">{automation === null ? "Unknown" : automation ? "On" : "Off"}</div></div>
-            <div className="stat-card"><div className="stat-label">Telegram</div><div className="stat-value" style={{fontSize:18}}>{status?.telegramConfigured ? "OK" : "Missing"}</div></div>
-            <div className="stat-card"><div className="stat-label">AI</div><div className="stat-value" style={{fontSize:16}}>{status?.aiConfigured ? (status.aiProvider || "Ready") : "Not set"}</div></div>
-            <div className="stat-card"><div className="stat-label">Storage</div><div className="stat-value" style={{fontSize:16}}>{status?.storageConfigured ? "Persistent" : "Ephemeral"}</div></div>
+          <div className="page-heading"><div><h1>Overview</h1>
+            <p>{lastChecked ? <>Last successful check <time dateTime={lastChecked.toISOString()}>{lastChecked.toLocaleString()}</time></> : statusLoading ? "Checking workspace status…" : "No successful status check yet."}</p></div>
+            <button type="button" className="secondary-button" disabled={statusLoading || automationBusy} onClick={() => void loadStatus()}>{statusLoading ? "Refreshing…" : "Refresh status"}</button>
           </div>
-          <div className="panel" style={{ marginTop: 16 }}>
-            <div className="toggle-row"><div><b>Automation</b><p>Pause or resume automatic replies.</p></div>
-              <button type="button" className={"secondary-button compact " + (automation ? "running" : "")} onClick={toggleAutomation} disabled={!dashboardToken || automationBusy || automation === null}>{automation ? "Pause" : "Start"}</button></div>
-          </div>
+          {statusError && <div className="notice-card" role="alert"><div><b>Workspace status unavailable</b><p>{statusError}</p></div></div>}
+          {!dashboardToken && <div className="notice-card"><ShieldCheck size={18} /><div><b>Dashboard token required for workspace controls</b><p>Enter your dashboard token in Settings to manage this workspace.</p></div></div>}
+          <dl className="stats-grid overview-stats" aria-label="Workspace status">
+            <div className="stat-card"><dt className="stat-label">Reply mode</dt><dd className="stat-value">{reported ? (reported.multiUser ? "Personal drafts" : "Workspace replies") : missingStatus}</dd></div>
+            <div className="stat-card"><dt className="stat-label">Telegram credentials</dt><dd className="stat-value">{configured(reported?.telegramConfigured)}</dd></div>
+            <div className="stat-card"><dt className="stat-label">Workspace AI model</dt><dd className="stat-value">{reported?.aiConfigured ? reported.aiProvider || "Configured" : configured(reported?.aiConfigured)}</dd></div>
+            <div className="stat-card"><dt className="stat-label">Supabase storage</dt><dd className="stat-value">{configured(reported?.storageConfigured)}</dd></div>
+          </dl>
+          <section className="panel overview-panel" aria-label="Workspace controls">
+            {status?.multiUser ? <div className="toggle-row"><div><b>Personal draft settings</b><p>Each connected account manages its own drafts.</p></div>
+              <button type="button" className="secondary-button compact" disabled={!dashboardToken} onClick={() => setPage("Users")}>View connected users</button></div>
+            : <div className="toggle-row"><div><b>Workspace automation</b><p>{automation === null ? "Unknown" : automation ? "Automatic replies are on." : "Automatic replies are paused."}</p></div>
+              <button type="button" className="secondary-button compact" onClick={toggleAutomation} disabled={!dashboardToken || automationBusy || automation === null}>{automation ? "Pause" : "Start"}</button></div>}
+            <div className="toggle-row"><div><b>Last workspace activity</b><p>{activity && Number.isFinite(activity.getTime())
+              ? <time dateTime={activity.toISOString()}>{activity.toLocaleString()}</time> : reported ? "No timestamp available" : missingStatus}</p></div>
+              <button type="button" className="secondary-button compact" disabled={!dashboardToken} onClick={() => { setInboxChoice("workspace"); setMobileThreadId(""); setPage("Inbox"); }}>Open workspace inbox</button></div>
+          </section>
         </div>
         : page === "Automation" ? <div>
           <div className="page-heading"><div><div className="eyebrow">Control</div><h1>Automation</h1><p>Start, pause, or emergency-stop automatic replies.</p></div></div>

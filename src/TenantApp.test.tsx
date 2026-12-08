@@ -249,3 +249,36 @@ describe("Allow AI activation from the conversation",()=>{
     expect(screen.getByRole("button",{name:"Allow AI"})).toBeTruthy();
   });
 });
+
+it("keeps key errors beside the field and confirms a successful save and removal", async () => {
+  const original = globalThis.fetch;
+  let configured = false, statusFails = true, reject = true;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+    if (!url.endsWith("/ai-key")) return original(url, init);
+    if (init.method === "PUT") {
+      if (reject) return json({error:"Gemini rejected this key."},400);
+      configured = true;
+    } else if (init.method === "DELETE") configured = false;
+    else if (statusFails) return json({error:"Key status could not be loaded."},503);
+    return json({ok:true, configured, canSave:true});
+  }));
+  await open();
+  await screen.findByText("Key status unavailable.");
+  expect(screen.queryByText(/No personal key saved/)).toBeNull();
+  statusFails = false;
+  fireEvent.click(screen.getByRole("button",{name:"Check key status"}));
+  const field = await screen.findByLabelText("Gemini API key") as HTMLInputElement;
+  await waitFor(() => expect(field.disabled).toBe(false));
+  fireEvent.change(field,{target:{value:"synthetic.key-for-tests"}});
+  fireEvent.click(screen.getByRole("button",{name:"Verify & save key"}));
+  await screen.findByText("Gemini rejected this key.");
+  expect(field.value).toBe("synthetic.key-for-tests");
+  reject = false;
+  fireEvent.click(screen.getByRole("button",{name:"Verify & save key"}));
+  await screen.findByText(/Gemini verified your key/);
+  expect(field.value).toBe("");
+  vi.spyOn(window,"confirm").mockReturnValue(true);
+  fireEvent.click(screen.getByRole("button",{name:"Remove key"}));
+  await screen.findByText("Personal key removed.");
+  expect(configured).toBe(false);
+});

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "./tenant.css";
 import { Bot, Inbox, Settings, Activity, ShieldCheck, X } from "lucide-react";
 import TenantInbox from "./TenantInbox";
+import TenantGeminiKey from "./TenantGeminiKey";
 import { useTenantInbox, type TenantConversation } from "./useTenantInbox";
 
 type Profile = {
@@ -36,9 +37,6 @@ export default function TenantApp() {
   const [bulkNotice, setBulkNotice] = useState("");
   const [confirmAdminAccess, setConfirmAdminAccess] = useState(false);
   const [statusError, setStatusError] = useState("");
-  const [ownKey, setOwnKey] = useState(""),
-    [keyConfigured, setKeyConfigured] = useState(false),
-    [keyStatus, setKeyStatus] = useState("");
   const actionPending = useRef(false),
     profileRequest = useRef(0);
   const hasProfile = profile !== null;
@@ -102,12 +100,7 @@ export default function TenantApp() {
     setStatusError("");
     setTone(p.account.tone);
     setLanguage(p.account.language);
-    try {
-      const key = await api("/ai-key");
-      setKeyConfigured(key.configured === true);
-    } catch {
-      setKeyStatus("Could not check AI key settings.");
-    }
+
   }, [api]);
   useEffect(() => {
     if (auth) void refresh().catch((e) => setNotice(e.message));
@@ -593,67 +586,7 @@ export default function TenantApp() {
                       </div>
                     )}
                     <hr />
-                    <h3>Your Gemini API key</h3>
-                    <p>
-                      Use your own Gemini 3.5 Flash-Lite API key for your
-                      Telegram reply drafts. Your key is encrypted on the server
-                      and is never shown again. Leave this empty to use the
-                      operator's shared provider.
-                    </p>
-                    <p role="status">
-                      {keyConfigured
-                        ? "Your private Gemini key is configured."
-                        : "No personal API key configured."}
-                    </p>
-                    <label>
-                      Gemini API key
-                      <input
-                        type="password"
-                        autoComplete="off"
-                        value={ownKey}
-                        maxLength={256}
-                        onChange={(e) => setOwnKey(e.target.value)}
-                        placeholder="AIza…"
-                      />
-                    </label>
-                    <button
-                      disabled={busy || !ownKey.trim()}
-                      onClick={() =>
-                        void act(async () => {
-                          await api("/ai-key", "PUT", {
-                            apiKey: ownKey.trim(),
-                          });
-                          setOwnKey("");
-                          setKeyConfigured(true);
-                          setKeyStatus("Private API key saved.");
-                        })
-                      }
-                    >
-                      Save private API key
-                    </button>
-                    {keyConfigured ? (
-                      <button
-                        className="tenant-secondary"
-                        disabled={busy}
-                        onClick={() => {
-                          if (
-                            !window.confirm(
-                              "Remove your personal Gemini API key? Future replies will use the shared provider if configured.",
-                            )
-                          )
-                            return;
-                          void act(async () => {
-                            await api("/ai-key", "DELETE");
-                            setKeyConfigured(false);
-                            setOwnKey("");
-                            setKeyStatus("Private API key removed.");
-                          });
-                        }}
-                      >
-                        Remove API key
-                      </button>
-                    ) : null}
-                    {keyStatus ? <p role="status">{keyStatus}</p> : null}
+                    <TenantGeminiKey api={api} />
                   </section>
                 </>
               )}

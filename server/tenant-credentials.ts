@@ -1,10 +1,19 @@
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from "node:crypto";
 import { tenantDb, eq } from "./tenant-store.js";
 
+const model = "gemini-3.5-flash-lite";
+export class TenantCredentialError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+export function personalKeyStorageReady(): boolean {
+  return (process.env.APP_ENCRYPTION_KEY?.trim().length ?? 0) >= 32;
+}
+
 // AES-256-GCM encrypts tenant-owned credentials at rest. Never expose ciphertext or plaintext in API responses.
 function encryptionKey(): Buffer {
   const secret = process.env.APP_ENCRYPTION_KEY?.trim();
-  if (!secret || secret.length < 32) throw new Error("Operator must configure APP_ENCRYPTION_KEY (at least 32 random characters).");
+  if (!secret || secret.length < 32) throw new TenantCredentialError(503, "Personal key storage needs server setup. Ask the operator to configure APP_ENCRYPTION_KEY (at least 32 random characters) and redeploy.");
   return createHash("sha256").update(secret, "utf8").digest();
 }
 function seal(value: string, owner: string): string {
@@ -25,7 +34,7 @@ function unseal(value: string, owner: string): string {
 type CredentialRow = { owner_id: string; secret_ciphertext: string; model: string };
 export async function tenantCredentialStatus(owner: string): Promise<{ configured: boolean; model: string }> {
   const rows = await tenantDb<CredentialRow[]>(`tenant_ai_credentials?select=owner_id,model&owner_id=${eq(owner)}&limit=1`);
-  return { configured: rows.length > 0, model: rows[0]?.model || "gemini-3.5-flash-lite" };
+  return { configured: rows.length > 0, model: rows[0]?.model || model };
 }
 export async function tenantCredential(owner: string): Promise<{ apiKey: string; model: string } | null> {
   const rows = await tenantDb<CredentialRow[]>(`tenant_ai_credentials?select=owner_id,secret_ciphertext,model&owner_id=${eq(owner)}&limit=1`);
@@ -33,11 +42,23 @@ export async function tenantCredential(owner: string): Promise<{ apiKey: string;
   return { apiKey: unseal(rows[0].secret_ciphertext, owner), model: rows[0].model };
 }
 export async function saveTenantCredential(owner: string, apiKey: string): Promise<void> {
-  if (!/^AIza[\w-]{20,200}$/.test(apiKey)) throw new Error("Enter a valid-looking Gemini API key.");
-  const existing = await tenantCredentialStatus(owner);
-  const values = { model: "gemini-3.5-flash-lite", secret_ciphertext: seal(apiKey, owner), updated_at: new Date().toISOString() };
-  if (existing.configured) await tenantDb(`tenant_ai_credentials?owner_id=${eq(owner)}`, "PATCH", values);
-  else await tenantDb("tenant_ai_credentials", "POST", { owner_id: owner, ...values });
+  if (!/^[A-Za-z0-9._-]{16,256}$/.test(apiKey)) throw new TenantCredentialError(400, "Paste the complete API key from Google AI Studio.");
+  const secret_ciphertext = seal(apiKey, owner);
+  // Exercise the same model and API method used by the worker, with no conversation data.
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(12000),
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+    body: JSON.stringify({ contents: [{ parts: [{ text: "Reply OK." }] }], generationConfig: { maxOutputTokens: 1 } })
+  }).catch(() => { throw new TenantCredentialError(503, "Gemini could not be reached. Try verifying the key again."); });
+  // Never pass provider output or error details containing credential data to the client.
+  await response.body?.cancel();
+  if (!response.ok) {
+    if ([400, 401, 403].includes(response.status)) throw new TenantCredentialError(400, "Gemini rejected this key. Check the key and its Gemini API permissions in Google AI Studio.");
+    if (response.status === 404) throw new TenantCredentialError(422, `Gemini could not find ${model} for this key. Check model access in Google AI Studio.`);
+    if (response.status === 429) throw new TenantCredentialError(429, "Gemini reported a quota or rate limit. Check your quota and retry.");
+    throw new TenantCredentialError(503, "Gemini could not verify the key. Try again shortly.");
+  }
+  await tenantDb("tenant_ai_credentials", "POST", { owner_id: owner, model, secret_ciphertext, updated_at: new Date().toISOString() }, "resolution=merge-duplicates,return=minimal");
 }
 export async function deleteTenantCredential(owner: string): Promise<void> {
   await tenantDb(`tenant_ai_credentials?owner_id=${eq(owner)}`, "DELETE");

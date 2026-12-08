@@ -27,14 +27,14 @@ function schemaMigration(path: string, code: string): string {
       code === "42703" || code === "PGRST204") return "20261105010000_tenant_chat_ai.sql";
   return "20261104010000_multi_user_agent.sql";
 }
-export async function tenantDb<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+export async function tenantDb<T>(path: string, method = "GET", body?: unknown, prefer = "return=representation"): Promise<T> {
   checkOperationDeadline();
   const url = process.env.SUPABASE_URL?.replace(/\/$/, "");
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Multi-user storage is not configured.");
   const response = await fetch(url + "/rest/v1/" + path, {
     method, signal: operationSignal(15000),
-    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "return=representation" },
+    headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: prefer },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   if (!response.ok) {

@@ -29,6 +29,7 @@ let loseDeliveryResponse = false;
 let delayGate:Promise<void>|undefined;
 let missingResource="";
 let failQueueLookup = false;
+let geminiStatus = 200;
 let sent:Record<string,unknown>[]=[], revoked=false, readOnly=false, brokenStorage=false;
 let brokenAccountWrites=false, brokenJobWrites=false, brokenConnectionWrites=false, brokenMessageWrites=false;
 const unavailableConnections=new Set<string>();
@@ -60,7 +61,10 @@ async function sqlRest(url:URL,init:RequestInit) {
   let query:string;
   if(init.method==="POST") {
     const keys=Object.keys(data);values.length=0;
-    query=`insert into ${ident(name)}(${keys.map(ident).join(",")}) values(${Object.values(data).map(bind).join(",")}) returning *`;
+    const merge = new Headers(init.headers).get("prefer")?.includes("resolution=merge-duplicates");
+    if (merge) expect(name).toBe("tenant_ai_credentials");
+    const conflict = merge ? " on conflict(owner_id) do update set model=excluded.model,secret_ciphertext=excluded.secret_ciphertext,updated_at=excluded.updated_at" : "";
+    query=`insert into ${ident(name)}(${keys.map(ident).join(",")}) values(${Object.values(data).map(bind).join(",")})${conflict} returning *`;
   } else if(init.method==="PATCH")query=`update ${ident(name)} set ${set}${filter} returning *`;
   else if(init.method==="DELETE")query=`delete from ${ident(name)}${filter} returning *`;
   else {
@@ -126,6 +130,12 @@ beforeAll(async()=>{
         throw error;
       }
     }
+    if (url.hostname === "generativelanguage.googleapis.com") {
+      expect(url.pathname).toBe("/v1beta/models/gemini-3.5-flash-lite:generateContent");
+      expect(init.redirect).toBe("error");
+      expect(JSON.parse(String(init.body)).contents).toEqual([{parts:[{text:"Reply OK."}]}]);
+      return json(geminiStatus === 200 ? {candidates:[{finishReason:"MAX_TOKENS"}]} : {error:{message:"private provider detail"}}, geminiStatus);
+    }
     if(url.hostname!=="api.telegram.org")throw new Error("Unexpected external request");
     const payload=JSON.parse(String(init.body));
     if(url.pathname.endsWith("getChat")){
@@ -145,7 +155,7 @@ beforeAll(async()=>{
 },30000);
 beforeEach(async()=>{
   await db.exec("truncate tenant_accounts,tenant_connections,tenant_conversations,tenant_messages,tenant_jobs,tenant_daily_usage,tenant_control_updates cascade");
-  failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
+  geminiStatus=200;failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
   vi.stubEnv("TENANT_DAILY_REPLY_LIMIT", "100");
   loseDeliveryResponse=false;sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
   unavailableConnections.clear();vi.mocked(isAiConfigured).mockReturnValue(true);vi.stubEnv("CRON_SECRET","x".repeat(40));vi.stubEnv("APP_BASE_URL","https://app.test");vi.stubEnv("VERCEL_URL","");
@@ -483,6 +493,42 @@ describe("automatic reply activation",()=>{
   });
 });
 
+
+describe("personal Gemini credentials", () => {
+  it("verifies and replaces encrypted keys per owner and uses the replacement for replies", async () => {
+    vi.stubEnv("APP_ENCRYPTION_KEY", "a".repeat(40));
+    await connect(1); await connect(2);
+    const first = "synthetic.first-key-for-testing";
+    const replacement = "synthetic.second-key-for-testing";
+    const save = (apiKey: string) => request("/ai-key", 1, "PUT", {apiKey});
+    expect((await save(first)).status).toBe(200);
+    expect((await save(replacement)).status).toBe(200);
+    geminiStatus = 403;
+    const denied = await save("synthetic.unusable-key-for-testing");
+    expect(denied.status).toBe(400);
+    expect(await denied.text()).not.toContain("private provider detail");
+    expect((await (await request("/ai-key", 2)).json()).configured).toBe(false);
+    const response = await (await request("/ai-key", 1)).json();
+    expect(response).toEqual({ok:true, configured:true, canSave:true, model:"gemini-3.5-flash-lite"});
+    const rows = (await db.query("select secret_ciphertext from tenant_ai_credentials where owner_id='1'")).rows;
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain("synthetic");
+    await ingest(1,"874");
+    await processTenantJob(await claim());
+    expect(generateReply).toHaveBeenCalledWith(expect.anything(), {provider:"gemini", model:response.model, apiKey:replacement, fallbackEnabled:false});
+    expect((await request("/ai-key", 1, "DELETE")).status).toBe(200);
+    expect((await (await request("/ai-key", 1)).json()).configured).toBe(false);
+  });
+  it("identifies missing encryption setup and malformed keys", async () => {
+    vi.stubEnv("APP_ENCRYPTION_KEY","");
+    await connect(1);
+    expect((await (await request("/ai-key")).json()).canSave).toBe(false);
+    expect((await request("/ai-key",1,"PUT",{apiKey:"incomplete"})).status).toBe(400);
+    const unavailable=await request("/ai-key",1,"PUT",{apiKey:"synthetic.test-key"});
+    expect(unavailable.status).toBe(503);
+    expect((await unavailable.json()).error).toContain("APP_ENCRYPTION_KEY");
+  });
+});
 
 describe("private /dashboard flow",()=>{
   it("opens a fresh signed-in account without implicitly enabling processing",async()=>{

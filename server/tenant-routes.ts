@@ -6,7 +6,7 @@ import { telegramAccount } from "./tenant-auth.js";
 import { multiUserEnabled, saveTenantSettings, TenantActivationError, telegramCall, verifyTenantConnection } from "./tenant-agent.js";
 import { tenantAccount, tenantBudget, tenantDb, requireTenantDraftStorage, TenantSchemaError, eq, type TenantJob, type TenantMessage } from "./tenant-store.js";
 import { safeText } from "./policy.js";
-import { tenantCredentialStatus, saveTenantCredential, deleteTenantCredential } from "./tenant-credentials.js";
+import { personalKeyStorageReady, TenantCredentialError, tenantCredentialStatus, saveTenantCredential, deleteTenantCredential } from "./tenant-credentials.js";
 
 export const tenantRouter = Router();
 tenantRouter.use((req, res, next) => {
@@ -21,6 +21,8 @@ const owner = (res: Response): string => res.locals.tenantOwner;
 const route = (handler: (req: Request, res: Response) => Promise<unknown>) => (req: Request, res: Response) => {
   void handler(req, res).catch(error => error instanceof TenantActivationError
     ? res.status(error.status).json({ error: error.message, code: error.code })
+    : error instanceof TenantCredentialError
+      ? res.status(error.status).json({ error: error.message })
     : error instanceof TenantSchemaError
       ? res.status(503).json({ error: error.message, code: error.code, migration: error.migration })
       : res.status(503).json({ error: "Operation could not be confirmed. Refresh to check saved settings. If sending failed, check Telegram before retrying. Contact the operator if this continues." }));
@@ -68,7 +70,7 @@ tenantRouter.put("/admin-inbox-access", route(async (req, res) => {
 }));
 // Credentials are scoped to the verified Telegram Mini App owner and never returned.
 tenantRouter.get("/ai-key", route(async (_req, res) => {
-  return res.json({ ok: true, ...await tenantCredentialStatus(owner(res)) });
+  return res.json({ ok: true, canSave: personalKeyStorageReady(), ...await tenantCredentialStatus(owner(res)) });
 }));
 tenantRouter.put("/ai-key", route(async (req, res) => {
   const key = req.body?.apiKey;

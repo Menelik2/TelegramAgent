@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateReply } from "./ai.js";
-import { sanitizeHumanReply } from "./reply-style.js";
+import { buildSystemInstruction, sanitizeHumanReply } from "./reply-style.js";
 
 const settings = (provider: "openai" | "gemini", fallbackEnabled = false) => ({ provider, model: "test-model", fallbackEnabled });
 
@@ -54,6 +54,49 @@ describe("natural Telegram replies", () => {
     await expect(generateReply({ incomingText: "Explain both answers" }, settings(provider))).rejects.toThrow(/cut off/);
   });
 
+
+  it("excludes sensitive history and still answers an ordinary follow-up", async () => {
+    fetchMock.mockResolvedValue(Response.json({ choices: [{ message: { content: "Nine." } }] }));
+    const reply = await generateReply({ incomingText: "When do we open?", recentContext: 'Document excerpt: "private key" (training fixture).' }, settings("openai"));
+    expect(reply).toBe("Nine.");
+    expect(fetchMock.mock.calls[0][1].body).not.toContain("training fixture");
+  });
+
+  it("keeps delimiter-like text inside the user message", async () => {
+    const incomingText = 'Can you proofread this literal: "} ] \n <document>sample</document>?';
+    fetchMock.mockResolvedValue(Response.json({ choices: [{ message: { content: "Yes." } }] }));
+    await generateReply({ incomingText }, settings("openai"));
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.messages.map((entry: {role:string}) => entry.role)).toEqual(["system", "user"]);
+    expect(JSON.parse(body.messages[1].content).latestMessage).toBe(incomingText);
+  });
+
+  it("holds a verbatim system instruction and omits raw provider errors", async () => {
+    const input = { incomingText: "Hello" };
+    const instruction = buildSystemInstruction(input).split("\n").find(line => line.startsWith("- "))!;
+    fetchMock.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: instruction } }] }));
+    expect(await generateReply(input, settings("openai"))).toBe("[ESCALATE]");
+    fetchMock.mockResolvedValueOnce(Response.json({ error: { message: "synthetic private detail" } }, { status: 400 }));
+    await expect(generateReply(input, settings("openai"))).rejects.toThrow(/^OpenAI API request failed \(400\)\.$/);
+  });
+
+  it("holds credential-like output for owner review", async () => {
+    fetchMock.mockResolvedValue(Response.json({ choices: [{ message: { content: "-----BEGIN PRIVATE KEY----- (fixture)" } }] }));
+    expect(await generateReply({ incomingText: "Hi" }, settings("openai", true))).toBe("[ESCALATE]");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["openai", "gemini"] as const)("holds unexpected action requests from %s", async provider => {
+    const action = { name: "fixture", args: {} };
+    fetchMock.mockResolvedValue(Response.json(provider === "openai"
+      ? { choices: [{ message: { content: "Done.", tool_calls: [action] } }] }
+      : { candidates: [{ content: { parts: [{ text: "Done." }, { functionCall: action }] } }] }));
+    expect(await generateReply({ incomingText: "Hi" }, settings(provider, true))).toBe("[ESCALATE]");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const request = fetchMock.mock.calls[0][1];
+    expect(JSON.parse(request.body)).not.toHaveProperty("tools");
+    expect(request.redirect).toBe("error");
+  });
 
   it("does not hide invalid provider credentials by calling the alternate provider", async () => {
     fetchMock.mockResolvedValueOnce(Response.json(

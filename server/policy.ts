@@ -18,12 +18,43 @@ const sensitivePatterns = [
   /\b(emergency|suicid|self[- ]harm|threaten|i will hurt)\b/i
 ];
 
+// Inspect a normalized copy. Preserve the sender's original script in ordinary replies.
+function normalized(text: string) {
+  return text.normalize("NFKC").replace(/[\u200B-\u200F\u2060\uFEFF]/g, "").replace(/\s+/g, " ");
+}
+
+const privateDataRequests = /\b(?:share|give|show|list|export|send|reveal)\b.{0,50}\b(?:other (?:users?|contacts?)|another (?:user|contact)|everyone|all (?:users?|contacts?))\b.{0,35}\b(?:emails?|phone numbers?|addresses|private (?:messages|notes))\b/i;
+
+export function includesProtectedData(text: string): boolean {
+  return /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{24,}|AIza[A-Za-z0-9_-]{35}|gh[pousr]_[A-Za-z0-9]{30,})\b/.test(text);
+}
+
+function reviewReason(text: string): string | undefined {
+  if (promptInjectionPatterns.some(pattern => pattern.test(text))) return "Potential prompt injection requires owner review.";
+  if (privateDataRequests.test(text) || includesProtectedData(text) || sensitivePatterns.some(pattern => pattern.test(text))) return "Sensitive content requires owner review.";
+}
+
+export function contentReviewReason(text: string): string | undefined {
+  const plain = normalized(text);
+  const reason = reviewReason(plain);
+  if (reason) return reason;
+  // Inspect bounded, whole encoded tokens once. Never execute or follow decoded content.
+  for (const match of plain.matchAll(/(?<![\w+/=-])[A-Za-z0-9+/_-]{16,4096}={0,2}(?![\w+/=-])/g)) {
+    const bytes = Buffer.from(match[0], "base64url");
+    const decoded = bytes.toString("utf8");
+    if (!decoded.includes("\uFFFD")) {
+      const decodedReason = reviewReason(normalized(decoded));
+      if (decodedReason) return decodedReason;
+    }
+  }
+}
+
 export function decideReply(input: { enabled: boolean; allowedContact: boolean; text: string; duplicate: boolean }): ReplyDecision {
   if (!input.enabled) return { allowed: false, reason: "Automation is disabled." };
   if (!input.allowedContact) return { allowed: false, reason: "Contact is not on the explicit allowlist." };
   if (input.duplicate) return { allowed: false, reason: "Duplicate message event." };
-  if (promptInjectionPatterns.some(pattern => pattern.test(input.text))) return { allowed: false, reason: "Potential prompt injection requires owner review." };
-  if (sensitivePatterns.some(pattern => pattern.test(input.text))) return { allowed: false, reason: "Sensitive content requires owner review." };
+  const reason = contentReviewReason(input.text);
+  if (reason) return { allowed: false, reason };
   return { allowed: true, reason: "Contact and content passed basic policy checks." };
 }
 

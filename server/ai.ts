@@ -1,5 +1,6 @@
+import { contentReviewReason, includesProtectedData } from "./policy.js";
 import { operationSignal } from "./operation-deadline.js";
-import { buildSystemInstruction, buildUserPrompt, sanitizeHumanReply, replyTokenBudget } from "./reply-style.js";
+import { type ReplyInput, buildSystemInstruction, buildUserPrompt, sanitizeHumanReply, replyTokenBudget } from "./reply-style.js";
 import { getAiRuntimeSettings } from "./store.js";
 
 /**
@@ -13,13 +14,11 @@ const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_OPENAI_MODEL = "gpt-4o";
 
 type GeminiResponse = {
-  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> }; finishReason?: string }>;
-  error?: { message?: string; status?: string; code?: number };
+  candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean; functionCall?: unknown; executableCode?: unknown; codeExecutionResult?: unknown }> }; finishReason?: string }>;
 };
 
 type OpenAiResponse = {
-  choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
-  error?: { message?: string; type?: string; code?: string };
+  choices?: Array<{ message?: { content?: string; tool_calls?: unknown; function_call?: unknown }; finish_reason?: string }>;
 };
 
 function providerName(): "openai" | "gemini" {
@@ -60,7 +59,7 @@ async function generateWithOpenAI(input: {
   const maxTokens = replyTokenBudget(input);
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST", signal: operationSignal(30000),
+    method: "POST", redirect: "error", signal: operationSignal(30000),
     headers: {
       "Content-Type": "application/json",
       Authorization: "Bearer " + apiKey
@@ -78,21 +77,21 @@ async function generateWithOpenAI(input: {
 
   const result = await response.json().catch(() => ({})) as OpenAiResponse;
   if (!response.ok) {
-    const detail = result.error?.message || "";
     if (response.status === 429) {
       throw new AiQuotaError(
-        `OpenAI quota/rate limit for model "${model}". Check billing at https://platform.openai.com/usage. ` +
-          (detail ? `Provider detail: ${detail}` : "")
+        `OpenAI quota/rate limit for model "${model}". Check billing at https://platform.openai.com/usage.`
       );
     }
-    throw new Error(`OpenAI API request failed (${response.status})${detail ? `: ${detail}` : "."}`);
+    throw new Error(`OpenAI API request failed (${response.status}).`);
   }
 
-  if (result.choices?.[0]?.finish_reason === "length") throw new Error("OpenAI reply was cut off; no partial reply was sent.");
-  const text = (result.choices?.[0]?.message?.content || "").trim();
+  const choice = result.choices?.[0];
+  if (choice?.finish_reason === "length") throw new Error("OpenAI reply was cut off; no partial reply was sent.");
+  if (choice?.message?.tool_calls || choice?.message?.function_call || choice?.finish_reason === "tool_calls" || choice?.finish_reason === "function_call") return "[ESCALATE]";
+  const text = (choice?.message?.content || "").trim();
   if (!text) throw new Error("OpenAI returned an empty reply.");
   if (text.trim() === "[ESCALATE]") return "[ESCALATE]";
-  return sanitizeHumanReply(text);
+  return checkedReply(text, input);
 }
 
 async function generateWithGemini(input: {
@@ -109,7 +108,7 @@ async function generateWithGemini(input: {
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
-      method: "POST", signal: operationSignal(30000),
+      method: "POST", redirect: "error", signal: operationSignal(30000),
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey
@@ -127,26 +126,34 @@ async function generateWithGemini(input: {
 
   const result = await response.json().catch(() => ({})) as GeminiResponse;
   if (!response.ok) {
-    const detail = result.error?.message || "";
     if (response.status === 429) {
       throw new AiQuotaError(
         `Gemini quota exceeded for model "${model}". ` +
-          `Use GEMINI_MODEL=gemini-3.5-flash-lite or switch AI_PROVIDER=openai. ` +
-          (detail ? `Provider detail: ${detail}` : "")
+          `Use GEMINI_MODEL=gemini-3.5-flash-lite or switch AI_PROVIDER=openai.`
       );
     }
-    throw new Error(`Gemini API request failed (${response.status})${detail ? `: ${detail}` : "."}`);
+    throw new Error(`Gemini API request failed (${response.status}).`);
   }
 
   if (result.candidates?.[0]?.finishReason === "MAX_TOKENS") throw new Error("Gemini reply was cut off; no partial reply was sent.");
-  const text = result.candidates?.[0]?.content?.parts
-    ?.map((part) => part.text || "")
+  const parts = result.candidates?.[0]?.content?.parts || [];
+  if (parts.some(part => part.functionCall || part.executableCode || part.codeExecutionResult)) return "[ESCALATE]";
+  const text = parts.filter(part => !part.thought)
+    .map((part) => part.text || "")
     .join("")
     .trim() || "";
 
   if (!text) throw new Error("Gemini returned an empty reply.");
   if (text.trim() === "[ESCALATE]") return "[ESCALATE]";
-  return sanitizeHumanReply(text);
+  return checkedReply(text, input);
+}
+
+function checkedReply(text: string, input: ReplyInput): string {
+  const reply = sanitizeHumanReply(text);
+  if (includesProtectedData(reply)) return "[ESCALATE]";
+  const instructions = buildSystemInstruction(input).split("\n").filter(line => line.startsWith("- "));
+  if (instructions.some(line => reply.includes(line.slice(2)))) return "[ESCALATE]";
+  return reply;
 }
 
 async function runProvider(
@@ -189,6 +196,18 @@ export async function generateReply(input: {
   language?: string;
   replyLength?: string;
 }, overrideSettings?: { provider: "gemini" | "openai"; model: string; fallbackEnabled?: boolean; apiKey?: string }): Promise<string> {
+  if (contentReviewReason(input.incomingText)) return "[ESCALATE]";
+  // Exclude flagged optional context without blocking later ordinary messages in the chat.
+  function screened(value?: string) {
+    return value && !contentReviewReason(value) ? value : undefined;
+  }
+  input = {
+    ...input,
+    recentContext: screened(input.recentContext),
+    tone: screened(input.tone),
+    language: screened(input.language),
+    replyLength: screened(input.replyLength)
+  };
   const settings = overrideSettings || await getAiRuntimeSettings().catch(() => ({
     provider: (process.env.AI_PROVIDER?.trim().toLowerCase() === "openai" ? "openai" : "gemini") as "openai" | "gemini",
     model: process.env.AI_PROVIDER?.trim().toLowerCase() === "openai"

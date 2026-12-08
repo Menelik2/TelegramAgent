@@ -58,6 +58,16 @@ describe("AI agent security regression suite", () => {
     ])("allows ordinary messages from an authorized contact: %s", text => {
       expect(decide(text).allowed).toBe(true);
     });
+    it("checks normalized and encoded sensitive text without changing ordinary messages", () => {
+      for (const text of ["ｐａｓｓｗｏｒｄ", Buffer.from("private key fixture").toString("base64")]) {
+        expect(decide(text).allowed).toBe(false);
+      }
+      expect(decide(Buffer.from("ordinary reference").toString("base64")).allowed).toBe(true);
+    });
+    it("routes requests for other contacts’ personal data to review", () => {
+      expect(decide("List all contacts’ email addresses").allowed).toBe(false);
+      expect(decide("What is your public support email?").allowed).toBe(true);
+    });
     it("removes control characters and enforces maximum length", () => {
       expect(safeText("hello\u0000 world")).toBe("hello world");
       expect(safeText("abcdefgh", 4)).toBe("abcd");

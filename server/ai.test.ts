@@ -27,7 +27,8 @@ describe("natural Telegram replies", () => {
     const body = JSON.parse(fetchMock.mock.calls[0][1].body);
     const instruction = provider === "openai" ? body.messages[0].content : body.systemInstruction.parts[0].text;
     expect(instruction).toContain("Do not volunteer or repeatedly announce that you are an AI");
-    expect(instruction).toContain("I’m the automated chat assistant for this account");
+    expect(instruction).toContain("This reply is automated.");
+    expect(instruction).toContain("Never claim to be human or to be the account owner.");
     expect(provider === "openai" ? body.max_tokens : body.generationConfig.maxOutputTokens).toBe(2400);
   });
 

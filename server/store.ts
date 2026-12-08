@@ -228,7 +228,8 @@ export async function clearStoredInboxHistory(): Promise<number> {
   const response = await supabaseRequest("rpc/clear_agent_message_history", {
     method: "POST", body: "{}"
   });
-  if (!response.ok) throw new Error(`Supabase inbox cleanup failed (${response.status}). Apply the conversation metadata migration before cleanup.`);
+  if (response.status === 404) throw new Error("The workspace cleanup function is missing. Apply 20261114000000_clear_inbox_conversations.sql after the inbox metadata migration in Supabase.");
+  if (!response.ok) throw new Error(`Supabase inbox cleanup failed (${response.status}).`);
   const count: unknown = await response.json();
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid inbox cleanup result.");
   return count;

@@ -128,9 +128,35 @@ describe("Workspace inbox behavior",()=>{
     await act(async()=>{gate.resolve(response({messages:[message(8,"Deleted copy")],hasMore:true}));});
     expect(result.current.state.contacts).toHaveLength(0);expect(result.current.selected).toBeUndefined();expect(result.current.state.selectedId).toBe("");expect(result.current.state.drafts).toEqual({});expect(result.current.state.hasMore).toBe(false);
   });
+  it("keeps the cleanup locked until reconciliation finishes and reports old metadata", async () => {
+    const {result}=setup();
+    await loaded(result);
+    const gate=deferred<Response>();
+    listOverride=()=>gate.promise;
+    let cleaning!:Promise<void>;
+    act(()=>{cleaning=result.current.clear();});
+    await waitFor(()=>expect(result.current.state.loading).toBe(true));
+    await act(async()=>{await result.current.clear();});
+    expect(vi.mocked(fetch).mock.calls.filter(([url])=>String(url).endsWith("/inbox/history"))).toHaveLength(1);
+    await act(async()=>{
+      gate.resolve(response({conversations:[{...convo("direct~42"),messageCount:0}]}));
+      await cleaning;
+    });
+    expect(result.current.state.cleaning).toBe(false);
+    expect(result.current.state.cleanupResult?.text).toContain("20261114000000_clear_inbox_conversations.sql");
+  });
+  it("keeps cached history when a 200 response omits deletion confirmation", async () => {
+    const normal=vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((input,init)=>String(input).endsWith("/inbox/history") ? Promise.resolve(response({})) : normal(input,init));
+    const {result}=setup();
+    await loaded(result);
+    await act(async()=>{await result.current.clear();});
+    expect(result.current.selected?.messages[0].text).toBe("First message");
+    expect(result.current.state.cleanupResult?.role).toBe("alert");
+  });
   it("preserves messages and reports a failed cleanup",async()=>{
     const {result}=setup();await loaded(result);cleanupFail=true;await act(async()=>{await result.current.clear();});
-    expect(result.current.state.error).toBe("Cleanup failed");expect(result.current.selected?.messages[0].text).toBe("First message");
+    expect(result.current.state.cleanupResult).toEqual({role:"alert",text:"Cleanup failed"});expect(result.current.selected?.messages[0].text).toBe("First message");
   });
   it("never treats unavailable contact permissions as Manual and tolerates activity errors",async()=>{
     permissionsFail=activityFail=true;const {result}=setup();await loaded(result);

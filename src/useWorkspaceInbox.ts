@@ -6,9 +6,10 @@ export type InboxContact = { id: string; senderId?: string; name: string; handle
 type State = {
   key: string; contacts: InboxContact[]; selectedId: string; drafts: Record<string, string>; live: boolean; loading: boolean; error: string; historyError: string; historyLoading: boolean; olderLoading: boolean; offset: number; hasMore: boolean;
   sending: boolean; cleaning: boolean; permissionPending: string[]; revision: number;
+  cleanupResult: { role: "alert" | "status"; text: string } | null;
   multiUser: boolean;
 };
-const empty = (key: string): State => ({ key, contacts: [], selectedId: "", drafts: {}, live: false, loading: false, error: "", historyError: "", historyLoading: false, olderLoading: false, offset: 0, hasMore: false, sending: false, cleaning: false, permissionPending: [], revision: 0, multiUser: false });
+const empty = (key: string): State => ({ key, contacts: [], selectedId: "", drafts: {}, live: false, loading: false, error: "", historyError: "", historyLoading: false, olderLoading: false, offset: 0, hasMore: false, sending: false, cleaning: false, permissionPending: [], revision: 0, cleanupResult: null, multiUser: false });
 
 function mapMessages(rows: Array<Record<string, any>>): InboxMessage[] {
   return rows.map(m => ({ id: String(m.id ?? `${m.direction}:${m.createdAt}:${m.text}`), from: m.direction === "outgoing" ? "ai" : "them", text: String(m.text || ""), time: m.createdAt ? new Date(m.createdAt).toLocaleString() : "" }));
@@ -46,13 +47,14 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
       }
       return data;
     } catch (error) {
+      if (timedOut && init.method === "DELETE") throw new Error("Cleanup confirmation timed out. Refresh the inbox to check which conversations remain.");
       if (timedOut) throw new Error("Inbox request timed out. Please try again.");
       throw error;
     } finally { window.clearTimeout(timeout); scope.controllers.delete(controller); }
   }, [base, token, scope, patch, key]);
 
-  const refresh = useCallback(async () => {
-    if (!token || scope.cleaning) return false;
+  const refresh = useCallback(async (afterCleanup = false) => {
+    if (!token || (scope.cleaning && !afterCleanup)) return false;
     const tokenN = ++scope.list;
     patch(s => ({ ...s, loading: true, error: s.error && s.contacts.length ? s.error : "" }));
     try {
@@ -85,6 +87,9 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
           live: true,
           loading: false,
           revision: s.revision + 1,
+          cleanupResult: afterCleanup && inbox.conversations?.some((c: { messageCount?: number }) => c.messageCount === 0)
+            ? { role: "alert", text: "Stored messages were cleared, but empty conversation entries remain. Check the Supabase cleanup migration 20261114000000_clear_inbox_conversations.sql." }
+            : s.cleanupResult,
           multiUser: inbox.multiUser === true,
           error: ""
         };
@@ -170,9 +175,9 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
   }, [token, active, refreshWithHistory, scope]);
 
   useEffect(() => {
-    if (!token || !active || !state.selectedId) return;
+    if (!token || !active || !state.selectedId || state.cleaning) return;
     void loadHistory(state.selectedId, 0);
-  }, [token, active, state.selectedId]);
+  }, [token, active, state.selectedId, state.cleaning, loadHistory]);
 
   const loadOlder = useCallback(async () => {
     if (!state.selectedId || scope.older || state.olderLoading || !state.hasMore || scope.cleaning) return;
@@ -194,16 +199,15 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
         body: JSON.stringify({ text })
       });
       if (!valid()) return;
-      patch(s => ({ ...s, drafts: { ...s.drafts, [selected.id]: "" }, sending: false }));
+      patch(s => ({ ...s, drafts: { ...s.drafts, [selected.id]: "" } }));
       notice.current(result.stored === false ? "Telegram delivered your reply, but the inbox copy could not be saved." : "Reply sent.");
       if (latest.current.selectedId === selected.id) await loadHistory(selected.id, 0);
       await refresh();
     } catch (error) {
       if (valid()) {
-        patch(s => ({ ...s, sending: false }));
         notice.current(errorText(error));
       }
-    } finally { scope.sending = false; }
+    } finally { scope.sending = false; patch(s => ({ ...s, sending: false })); }
   }, [patch, request, valid, loadHistory, refresh, scope]);
 
   const toggle = useCallback(async (id: string) => {
@@ -231,21 +235,25 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
   }, [patch, request, scope, valid]);
 
   const clear = useCallback(async () => {
-    if (!token || scope.cleaning || scope.sending) return;
+    if (!token || scope.cleaning || scope.sending || scope.permissions.size) return;
     scope.cleaning = true;
     scope.list++;
     scope.history++;
     scope.older = false;
     for (const c of scope.controllers) c.abort();
-    patch(s => ({ ...s, cleaning: true, loading: false, historyLoading: false, olderLoading: false, historyError: "" }));
+    patch(s => ({ ...s, cleaning: true, cleanupResult: null, loading: false, historyLoading: false, olderLoading: false, historyError: "" }));
     try {
       const data = await request("/api/inbox/history", {
         method: "DELETE",
         headers: { "x-confirm-inbox-cleanup": "DELETE_STORED_COPIES_ONLY" }
       });
       if (!valid()) return;
+      if (data.ok !== true || !Number.isSafeInteger(data.deletedCount) || data.deletedCount < 0) {
+        throw new Error("The server could not confirm cleanup. Refresh the inbox to check its contents.");
+      }
       patch(s => ({
         ...s,
+        cleanupResult: { role: "status", text: `Cleared ${data.deletedCount} stored workspace message ${data.deletedCount === 1 ? "copy" : "copies"}.` },
         offset: 0,
         hasMore: false,
         selectedId: "",
@@ -253,11 +261,9 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
         contacts: [],
         revision: s.revision + 1
       }));
-      scope.cleaning = false;
-      await refresh();
-      if (valid()) notice.current(`Cleared ${data.deletedCount || 0} stored copies. Telegram messages are unchanged.`);
+      await refresh(true);
     } catch (error) {
-      if (valid()) patch(s => ({ ...s, error: errorText(error), revision: s.revision + 1 }));
+      if (valid()) patch(s => ({ ...s, cleanupResult: { role: "alert", text: errorText(error) }, revision: s.revision + 1 }));
     } finally {
       scope.cleaning = false;
       patch(s => ({ ...s, cleaning: false }));

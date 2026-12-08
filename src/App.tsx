@@ -1,3 +1,4 @@
+import WorkspaceInboxHeader from "./WorkspaceInboxHeader";
 import MemoryPanel from "./MemoryPanel";
 import { voicePresets as tones } from "../server/voice-presets";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -454,12 +455,10 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
             </div>
           )}
           {showSharedInbox && dashboardToken ? <TenantUsersPanel sharedOnly apiRequest={apiRequest} /> : <>
-          <div className="page-heading"><div><h1>Workspace inbox</h1></div>
-            <button type="button" className="secondary-button" onClick={() => void inbox.refresh()} disabled={!dashboardToken || inbox.state.loading}>{inbox.state.loading ? "Loading…" : "Refresh"}</button>
-            <button type="button" className="secondary-button" disabled={!dashboardToken || inbox.state.cleaning}
-              onClick={() => { if (window.prompt("Type CLEAR INBOX to remove stored inbox conversations and message copies. Telegram chats remain untouched:") === "CLEAR INBOX") void inbox.clear(); }}>
-              Clear inbox
-            </button></div>
+          <WorkspaceInboxHeader refresh={inbox.refresh} clear={inbox.clear} loading={inbox.state.loading} cleaning={inbox.state.cleaning}
+            canRefresh={Boolean(dashboardToken) && !inbox.state.loading && !inbox.state.cleaning}
+            canClear={Boolean(dashboardToken) && !inbox.state.cleaning && !inbox.state.sending && !inbox.state.permissionPending.length} />
+          {inbox.state.cleanupResult && <p role={inbox.state.cleanupResult.role}>{inbox.state.cleanupResult.text}</p>}
           {dashboardToken && multiUserInbox ? <p className="helper-text">This inbox shows stored workspace conversations. Open Shared inboxes for new conversations from accounts that granted access.</p> : null}
           {!dashboardToken ? <div className="notice-card"><ShieldCheck size={18} /><div><b>Token required</b><p>Enter the dashboard token to load conversations.</p></div></div> : null}
           {inbox.state.error ? <div className="notice-card" role="alert"><ShieldCheck size={18} /><div><b>Inbox error</b><p>{inbox.state.error}</p></div></div> : null}
@@ -490,9 +489,9 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
                   <div key={m.id} className={"message-row " + (m.from === "ai" ? "outgoing" : "")}><div className={"bubble " + (m.from === "ai" ? "bubble-ai" : "bubble-them")}>{m.text}<time>{m.time}</time></div></div>
                 ))}{!inbox.selected.messages.length && !inbox.state.historyLoading && !inbox.state.historyError ? <p className="helper-text">No stored messages</p> : null}</div>
                 <div className="reply-box">
-                  <textarea aria-label="Reply message" maxLength={4096} value={inbox.draft} onChange={e => inbox.setDraft(e.target.value)} rows={2} placeholder="Manual reply…" disabled={inbox.state.sending} />
+                  <textarea aria-label="Reply message" maxLength={4096} value={inbox.draft} onChange={e => inbox.setDraft(e.target.value)} rows={2} placeholder="Manual reply…" disabled={inbox.state.sending || inbox.state.cleaning} />
                   <div className="reply-tools"><span className="helper-text" style={{ margin: 0 }}>Sends as you via Telegram</span>
-                    <button type="button" className="send-button" onClick={() => void inbox.send()} disabled={!inbox.draft.trim() || inbox.state.sending}><Send size={16} /> {inbox.state.sending ? "Sending…" : "Send"}</button></div>
+                    <button type="button" className="send-button" onClick={() => void inbox.send()} disabled={!inbox.draft.trim() || inbox.state.sending || inbox.state.cleaning}><Send size={16} /> {inbox.state.sending ? "Sending…" : "Send"}</button></div>
                 </div>
               </> : <div className="empty-state"><b>Select a conversation</b><p>Choose a chat from the list to read and reply.</p></div>}
             </section>

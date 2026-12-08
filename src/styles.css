@@ -454,6 +454,10 @@ a { color: var(--brand-soft); }
 .memory-card b { font-size: 12px; text-transform: capitalize; }
 .memory-card p { white-space: pre-wrap; font-size: 14px; color: inherit; margin: 4px 0; line-height: 1.5; }
 
+.inbox-clear-form { margin-bottom: 16px; }
+.inbox-clear-form h2 { font-size: 17px; margin: 0; }
+.inbox-clear-form p { line-height: 1.5; max-width: 64ch; }
+.inbox-clear-form .inbox-heading-actions { margin-top: 12px; }
 .inbox-heading-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .inbox-toolbar {
   display: flex;

@@ -475,7 +475,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
               ))}
               {!contacts.length && inbox.state.loading ? <p role="status">Loading conversations…</p> : null}
               {!filtered.length && dashboardToken && !inbox.state.loading && !inbox.state.error ? <div className="empty-state"><b>{contacts.length ? "No matching conversations" : "No conversations"}</b>
-                {contacts.length ? <button type="button" className="secondary-button compact" onClick={() => setQuery("")}>Clear search</button> : null}</div> : null}
+                {contacts.length ? <button type="button" className="secondary-button compact" onClick={() => setQuery("")}>Clear search</button> : multiUserInbox ? <><p>Connected accounts that granted administrator access appear in Shared inboxes.</p><button type="button" className="secondary-button compact" onClick={() => setInboxChoice("shared")}>Open shared inboxes</button></> : null}</div> : null}
             </section>
             <section className={"chat-panel" + (!showInboxThread ? " mobile-hidden" : "")}>
               {inbox.selected ? <>

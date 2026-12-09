@@ -33,8 +33,8 @@ tenantRouter.get("/me", route(async (_req, res) => {
   const [account, connections, usage, recent, blocked, draftStorageReady] = await Promise.all([
     tenantAccount(id, true), tenantDb(`tenant_connections?owner_id=${eq(id)}`),
     tenantDb(`tenant_daily_usage?owner_id=${eq(id)}&order=day.desc&limit=1`),
-    tenantDb<TenantJob[]>(`tenant_jobs?select=update_id,status,chat_id,created_at&owner_id=${eq(id)}&order=created_at.desc&limit=20`),
-    tenantDb<TenantJob[]>(`tenant_jobs?select=update_id,status,chat_id,created_at&owner_id=${eq(id)}&status=eq.uncertain&order=created_at.asc&limit=1000`),
+    tenantDb<TenantJob[]>(`tenant_jobs?select=update_id,status,chat_id,connection_id,created_at&owner_id=${eq(id)}&order=created_at.desc&limit=20`),
+    tenantDb<TenantJob[]>(`tenant_jobs?select=update_id,status,chat_id,connection_id,created_at&owner_id=${eq(id)}&status=eq.uncertain&order=created_at.asc&limit=1000`),
     requireTenantDraftStorage().then(() => true, () => false)
   ]);
   const jobs = [...new Map([...blocked, ...recent].map(job => [job.update_id, job])).values()];

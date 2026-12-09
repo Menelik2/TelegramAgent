@@ -18,7 +18,7 @@ type Profile = {
     admin_inbox_access?: boolean;
   };
   connections: { id: string; enabled: boolean; can_reply: boolean }[];
-  jobs: { update_id: string; status: string; chat_id: string }[];
+  jobs: { update_id: string; status: string; chat_id: string; connection_id?: string; created_at?: string }[];
   usage: { day: string; used: number }[];
 };
 type TelegramWindow = Window & {
@@ -606,38 +606,36 @@ export default function TenantApp() {
                     </button>
                   </div>
                   <section className="tenant-card">
-                    <h2>Recent reply jobs</h2>
-                    <p>
-                      Failed or uncertain sends are never retried automatically.
-                      Check the Telegram conversation before dismissing them. An
-                      uncertain job pauses later replies in that chat.
-                    </p>
-                    {profile.jobs.map((j) => (
-                      <div className="tenant-row tenant-job" key={j.update_id}>
-                        <span>
-                          Chat {j.chat_id} · {j.status}
+                    <h2>Recent reply activity</h2>
+                    <p>“No reply sent” can mean AI was paused, the chat was not allowed, reply access was unavailable, or the message needed review. Past entries do not record the exact reason.</p>
+                    <p>For an uncertain delivery, check the Telegram conversation before dismissing it. Later replies in that chat wait until it is resolved.</p>
+                    {profile.jobs.map((j) => {
+                      const conversation = inbox.conversations.find(c => c.chat_id === j.chat_id && c.connection_id === j.connection_id);
+                      const title = conversation?.contact_label || `Chat ${j.chat_id}`;
+                      const status: Record<string, string> = {
+                        cancelled: "No reply sent", sent: "Sent", failed: "Failed",
+                        uncertain: "Delivery unconfirmed", pending: "Waiting", processing: "Preparing", sending: "Sending", drafted: "Old draft"
+                      };
+                      return <div className="tenant-row tenant-job" key={j.update_id}>
+                        <span><strong>{title}</strong> · {status[j.status] || j.status}
+                          {j.created_at && <small> {new Date(j.created_at).toLocaleString()}</small>}
                         </span>
-                        {["failed", "uncertain", "pending"].includes(
-                          j.status,
-                        ) && (
-                          <button
-                            className="tenant-secondary"
-                            disabled={busy}
-                            onClick={() =>
+                        <div className="tenant-job-actions">
+                          <button className="tenant-secondary" onClick={() => {
+                            if (conversation) inbox.select(conversation);
+                            else { inbox.select(null); inbox.setSearch(j.chat_id); }
+                            setPage("inbox");
+                          }}>Open chat</button>
+                          {["failed", "uncertain", "pending"].includes(j.status) && (
+                            <button className="tenant-secondary" disabled={busy} onClick={() =>
                               void act(async () => {
-                                await api(
-                                  `/jobs/${encodeURIComponent(j.update_id)}/cancel`,
-                                  "POST",
-                                );
+                                await api(`/jobs/${encodeURIComponent(j.update_id)}/cancel`, "POST");
                                 await refresh();
-                              })
-                            }
-                          >
-                            Dismiss
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                              })}>Dismiss</button>
+                          )}
+                        </div>
+                      </div>;
+                    })}
                   </section>
                   {!profile.jobs.length && (
                     <p className="tenant-empty">

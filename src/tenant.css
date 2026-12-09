@@ -1115,3 +1115,8 @@
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
 }
+
+.tenant-job { gap: 12px; align-items: center; }
+.tenant-job > span { min-width: 0; overflow-wrap: anywhere; }
+.tenant-job small { display: block; color: #667790; margin-top: 4px; }
+.tenant-job-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }

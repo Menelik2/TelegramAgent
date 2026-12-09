@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TenantApp from "./TenantApp";
 import type { TenantConversation } from "./useTenantInbox";
+let activityJobs: Array<{update_id:string;status:string;chat_id:string;connection_id:string;created_at:string}> = [];
 let chats: TenantConversation[] = [], modeFailure=false, replyPermission=false, storedReplyPermission=true;
 
 type Account={owner_id:string;enabled:boolean;consent_at:string|null;tone:string;language:string;manual_inbox?:boolean;admin_inbox_access?:boolean};
@@ -12,14 +13,14 @@ const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,
 const toggle=()=>screen.getByRole("checkbox",{name:"Enable Automatic replies"}) as HTMLInputElement;
 const agree=()=>fireEvent.click(screen.getByRole("checkbox",{name:/I agree to send/}));
 beforeEach(()=>{
-  chats=[];modeFailure=false;replyPermission=true;storedReplyPermission=true;
+  chats=[];activityJobs=[];modeFailure=false;replyPermission=true;storedReplyPermission=true;
   account={owner_id:"1",enabled:false,consent_at:null,tone:"friendly",language:"Amharic"};writes=[];failure="";inboxFailure=false;profileFailure=false;hold=undefined;
   Object.defineProperty(window,"Telegram",{configurable:true,value:{WebApp:{initData:"signed-test-session",ready:vi.fn(),expand:vi.fn()}}});
   vi.stubGlobal("fetch",vi.fn(async(input:string,init:RequestInit={})=>{
     expect((init.headers as Record<string,string>)["x-telegram-init-data"]).toBe("signed-test-session");
     const path=new URL(input,"https://app.test").pathname;
     if(path==="/api/user/me"&&profileFailure)return json({error:"Reopen the dashboard in Telegram to sign in again."},401);
-    if(path==="/api/user/me")return json({account,connections:[{id:"c1",enabled:true,can_reply:storedReplyPermission}],jobs:[],usage:[]});
+    if(path==="/api/user/me")return json({account,connections:[{id:"c1",enabled:true,can_reply:storedReplyPermission}],jobs:activityJobs,usage:[]});
     if(path==="/api/user/connections/refresh")return json({
       connections:[{id:"c1",enabled:true,can_reply:replyPermission}],
       verified:replyPermission?1:0,denied:replyPermission?0:1,unavailable:0
@@ -281,4 +282,18 @@ it("keeps key errors beside the field and confirms a successful save and removal
   fireEvent.click(screen.getByRole("button",{name:"Remove key"}));
   await screen.findByText("Personal key removed.");
   expect(configured).toBe(false);
+});
+
+
+it("explains cancelled activity and opens the matching conversation", async () => {
+  chats = [{connection_id:"c1",chat_id:"42",contact_label:"@example",last_at:"2026-11-05T09:00:00Z",ai_allowed:true}];
+  activityJobs = [{update_id:"123",connection_id:"c1",chat_id:"42",status:"cancelled",created_at:"2026-11-05T09:00:00Z"}];
+  render(<TenantApp />);
+  await screen.findByRole("button",{name:"Open @example, connection c1"});
+  fireEvent.click(screen.getByRole("button",{name:"Reply activity"}));
+  expect(screen.getAllByText(/No reply sent/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText("@example").length).toBeGreaterThan(0);
+  expect(screen.getByText(/Past entries do not record the exact reason/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Open chat"}));
+  expect(await screen.findByRole("heading",{name:"@example"})).toBeTruthy();
 });

@@ -1120,3 +1120,13 @@
 .tenant-job > span { min-width: 0; overflow-wrap: anywhere; }
 .tenant-job small { display: block; color: #667790; margin-top: 4px; }
 .tenant-job-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+
+@media (max-width: 760px) {
+  .tenant-activation .tenant-actions button {
+    width: auto;
+    height: auto;
+    min-height: 44px;
+    padding: 10px 14px;
+    white-space: normal;
+  }
+}

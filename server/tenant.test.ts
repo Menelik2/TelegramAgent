@@ -29,6 +29,7 @@ let loseDeliveryResponse = false;
 let delayGate:Promise<void>|undefined;
 let missingResource="";
 let failQueueLookup = false;
+let legacyRights = false;
 let geminiStatus = 200;
 let sent:Record<string,unknown>[]=[], revoked=false, readOnly=false, brokenStorage=false;
 let brokenAccountWrites=false, brokenJobWrites=false, brokenConnectionWrites=false, brokenMessageWrites=false;
@@ -63,7 +64,8 @@ async function sqlRest(url:URL,init:RequestInit) {
     const keys=Object.keys(data);values.length=0;
     const merge = new Headers(init.headers).get("prefer")?.includes("resolution=merge-duplicates");
     if (merge) expect(name).toBe("tenant_ai_credentials");
-    const conflict = merge ? " on conflict(owner_id) do update set model=excluded.model,secret_ciphertext=excluded.secret_ciphertext,updated_at=excluded.updated_at" : "";
+    const ignore = new Headers(init.headers).get("prefer")?.includes("resolution=ignore-duplicates");
+    const conflict = merge ? " on conflict(owner_id) do update set model=excluded.model,secret_ciphertext=excluded.secret_ciphertext,updated_at=excluded.updated_at" : ignore ? " on conflict(owner_id,connection_id,chat_id) do nothing" : "";
     query=`insert into ${ident(name)}(${keys.map(ident).join(",")}) values(${Object.values(data).map(bind).join(",")})${conflict} returning *`;
   } else if(init.method==="PATCH")query=`update ${ident(name)} set ${set}${filter} returning *`;
   else if(init.method==="DELETE")query=`delete from ${ident(name)}${filter} returning *`;
@@ -144,7 +146,7 @@ beforeAll(async()=>{
       return json({ok:false},400);
     }
     if(url.pathname.endsWith("getBusinessConnection")&&unavailableConnections.has(payload.business_connection_id))return json({ok:false},400);
-    if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,rights:{can_reply:!revoked&&!readOnly}}});
+    if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,...(legacyRights ? {can_reply:!revoked&&!readOnly} : {rights:{can_reply:!revoked&&!readOnly}})}});
     if(url.pathname.endsWith("answerCallbackQuery")) return json({ok:true,result:true});
     if(url.pathname.endsWith("sendMessage")){
       sent.push(payload); if (loseDeliveryResponse) throw new Error("Lost response"); return json({ok:true,result:{message_id:101}});
@@ -155,7 +157,7 @@ beforeAll(async()=>{
 },30000);
 beforeEach(async()=>{
   await db.exec("truncate tenant_accounts,tenant_connections,tenant_conversations,tenant_messages,tenant_jobs,tenant_daily_usage,tenant_control_updates cascade");
-  geminiStatus=200;failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
+  legacyRights=false;geminiStatus=200;failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
   vi.stubEnv("TENANT_DAILY_REPLY_LIMIT", "100");
   loseDeliveryResponse=false;sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
   unavailableConnections.clear();vi.mocked(isAiConfigured).mockReturnValue(true);vi.stubEnv("CRON_SECRET","x".repeat(40));vi.stubEnv("APP_BASE_URL","https://app.test");vi.stubEnv("VERCEL_URL","");
@@ -482,7 +484,7 @@ describe("automatic reply activation",()=>{
       await db.exec("alter table tenant_messages rename column unavailable_draft to ai_draft");
     }
     await tenantControls("1", "/enable");
-    expect(sent[2].text).toContain("AI drafts enabled");
+    expect(sent[2].text).toContain("Automatic replies enabled");
   });
   it("uses the same activation checks in Telegram commands and private buttons",async()=>{
     await connect(1,false);vi.mocked(isAiConfigured).mockReturnValue(false);
@@ -490,7 +492,7 @@ describe("automatic reply activation",()=>{
     expect((await(await request("/me")).json()).account.enabled).toBe(false);
     vi.mocked(isAiConfigured).mockReturnValue(true);
     await tenantWebhook({update_id:201,callback_query:{id:"enable",from:{id:1},message:{chat:{type:"private",id:1}},data:"tenant:enable"}});
-    expect(String(sent[1].text)).toContain("AI drafts enabled");
+    expect(String(sent[1].text)).toContain("Automatic replies enabled");
     expect((await(await request("/me")).json()).account.enabled).toBe(true);
   });
   it("processes a new selected message after activation through the worker",async()=>{
@@ -582,6 +584,24 @@ describe("automatic webhook worker",()=>{
   const incoming=(id=601,owner=1)=>({update_id:id,business_message:{business_connection_id:"c"+owner,chat:{type:"private",id:42},from:{id:42},message_id:id,text:"A private incoming message"}});
   const webhook=(body:unknown,secret="webhook-secret")=>nativeFetch(base+"/api/telegram/webhook",{method:"POST",headers:{"content-type":"application/json","x-telegram-bot-api-secret-token":secret},body:JSON.stringify(body)});
   const finish=()=>Promise.all(vi.mocked(waitUntil).mock.calls.map(call=>call[0]));
+  it("automatically allows and replies to a new chat for an opted-in account", async () => {
+    vi.stubEnv("TENANT_WORKER_MODE", "webhook"); await connect(1, true, false);
+    expect((await webhook(incoming())).status).toBe(200);
+    await finish();
+    expect(sent).toHaveLength(1);
+    expect((await db.query("select ai_allowed from tenant_conversations where chat_id='42'")).rows).toEqual([{ai_allowed:true}]);
+  });
+  it("accepts Telegram legacy reply permission and preserves a manually paused chat", async () => {
+    vi.stubEnv("TENANT_WORKER_MODE", "webhook"); await connect(1, true, false);
+    legacyRights = true;
+    const connection = await request("/connections/refresh", 1, "POST");
+    expect((await connection.json()).verified).toBe(1);
+    await webhook(incoming()); await finish();
+    expect(sent).toHaveLength(1);
+    expect((await request("/inbox/ai",1,"PUT",{connection:"c1",chat:"42",allowed:false})).status).toBe(200);
+    await webhook(incoming(602)); await finish();
+    expect(sent).toHaveLength(1);
+  });
   it("keeps ingesting when the contact-label migration is missing", async () => {
     await connect(1);
     missingResource = "tenant_ingest_with_contact";
@@ -803,6 +823,7 @@ describe("per-conversation AI consent", () => {
 
   it("defaults to manual, answers only new allowed messages and excludes manual text from the prompt", async () => {
     await connect(1, true, false);
+    await db.query("insert into tenant_conversations(owner_id,connection_id,chat_id,ai_allowed) values('1','c1','42',false)");
     expect(await incoming(1200, "private manual inbound")).toBe(false);
     await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"private human response"});
     expect((await mode(true)).status).toBe(200);
@@ -825,6 +846,7 @@ describe("per-conversation AI consent", () => {
   it("isolates the choice across owners, Business connections and contacts sharing an account", async () => {
     await connect(1, true, false); await connect(2, true, false);
     await tenantDb("rpc/tenant_connect","POST",{p_owner:"1",p_connection:"c01",p_enabled:true,p_reply:true});
+    await db.exec("insert into tenant_conversations(owner_id,connection_id,chat_id,ai_allowed) values ('1','c1','42',false),('1','c1','99',false),('1','c01','42',false),('2','c2','42',false)");
     await incoming(1210,"first"); await incoming(1211,"second","99");
     await incoming(1212,"second connection","42","c01"); await incoming(1213,"other owner","42","c2");
     expect((await mode(true,"42","c2")).status).toBe(404);

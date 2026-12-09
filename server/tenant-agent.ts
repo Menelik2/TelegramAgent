@@ -8,7 +8,7 @@ import { tenantDashboardUrl } from "./tenant-dashboard.js";
 import { tenantAccount, tenantDailyReplyLimit, tenantDb, tenantFinish, tenantAiHistory, requireTenantDraftStorage, TenantSchemaError, eq, type TenantAccount, type TenantConnection, type TenantJob, type TenantMessage } from "./tenant-store.js";
 
 export const multiUserEnabled = () => process.env.MULTI_USER_ENABLED === "true";
-type BusinessConnection = { id: string; user: { id: number }; is_enabled: boolean; rights?: { can_reply?: boolean } };
+type BusinessConnection = { id: string; user: { id: number }; is_enabled: boolean; rights?: { can_reply?: boolean }; can_reply?: boolean };
 class TelegramOperationError extends Error {
   constructor(message: string, readonly rejected = false) { super(message); }
 }
@@ -31,17 +31,20 @@ export async function telegramCall<T>(method: string, payload: unknown): Promise
     throw new TelegramOperationError("Telegram is unavailable.");
   }
 }
+function connectionCanReply(connection: BusinessConnection): boolean {
+  return connection.rights ? connection.rights.can_reply === true : connection.can_reply === true;
+}
 async function syncConnection(id: string): Promise<BusinessConnection> {
   const connection = await telegramCall<BusinessConnection>("getBusinessConnection", { business_connection_id: id });
   if (connection?.id !== id || !Number.isSafeInteger(connection.user?.id) || connection.user.id < 1) throw new TelegramOperationError("Invalid Business connection.");
-  await tenantDb("rpc/tenant_connect", "POST", { p_owner: String(connection.user.id), p_connection: id, p_enabled: connection.is_enabled === true, p_reply: connection.rights?.can_reply === true });
+  await tenantDb("rpc/tenant_connect", "POST", { p_owner: String(connection.user.id), p_connection: id, p_enabled: connection.is_enabled === true, p_reply: connectionCanReply(connection) });
   return connection;
 }
 export async function verifyTenantConnection(owner: string, id: string): Promise<boolean> {
   const stored = await tenantDb<TenantConnection[]>(`tenant_connections?owner_id=${eq(owner)}&id=${eq(id)}`);
   if (!stored[0]) return false;
   const live = await syncConnection(id);
-  return String(live.user.id) === owner && live.is_enabled === true && live.rights?.can_reply === true;
+  return String(live.user.id) === owner && live.is_enabled === true && connectionCanReply(live);
 }
 
 /** Both the Mini App and Telegram controls use the same consent and activation rules. */
@@ -102,11 +105,11 @@ export async function tenantControls(owner: string, text: string): Promise<void>
     await tenantDb("rpc/tenant_register", "POST", { p_owner: owner });
   }
   const command = text.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
-  let response = "Your private AI agent\n\n1. Connect this bot to your account using Telegram’s connected Business/Secretary bot settings. Choose the chats it may access and allow replies. Open /dashboard to set up a manual inbox.\n2. Send /enable to consent to AI processing and enable AI drafts, then choose Allow AI in each conversation. Approved incoming message text is sent to the configured AI provider and stored for up to 7 days while the worker runs, or until you clear it sooner.\n\n/pause — pause AI drafting\n/status — connection status\n/dashboard — private web dashboard\n/clearhistory — clear your stored copies\n\nStarting this bot alone does not give it access to your inbox.";
+  let response = "Your private AI agent\n\n1. Connect this bot to your account using Telegram’s connected Business/Secretary bot settings. Choose the chats it may access and allow replies. Open /dashboard to set up a manual inbox.\n2. Send /enable to consent to AI processing and enable automatic replies. New eligible chats receive replies automatically. Approved incoming message text is sent to the configured AI provider and stored for up to 7 days while the worker runs, or until you clear it sooner.\n\n/pause — pause AI drafting\n/status — connection status\n/dashboard — private web dashboard\n/clearhistory — clear your stored copies\n\nStarting this bot alone does not give it access to your inbox.";
   if (command === "/enable") {
     try {
       await saveTenantSettings(owner, { enabled: true, consent: true });
-      response = "AI drafts enabled. Open /dashboard and choose Allow AI for each chat you want the agent to draft replies for. /pause stops AI drafting. /dashboard shows your settings and reply jobs. Review drafts in your dashboard, or choose Send automatically for an individual chat.";
+      response = "Automatic replies enabled for new eligible chats. Open /dashboard to allow existing chats and review reply activity. /pause stops automatic replies.";
     } catch (error) {
       response = error instanceof TenantActivationError || error instanceof TenantSchemaError
         ? error.message
@@ -194,16 +197,26 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
   // Activate automatic sending before ingestion, so only new updates are eligible.
   const owner = String(connection.user.id);
   const chat = String(message.chat.id);
-  if (connection.rights?.can_reply) {
-    const [settings] = await tenantDb<Array<{ ai_allowed: boolean; auto_send_since: string | null }>>(
+  if (connectionCanReply(connection)) {
+    let [settings] = await tenantDb<Array<{ ai_allowed: boolean; auto_send_since: string | null }>>(
       `tenant_conversations?select=ai_allowed,auto_send_since&owner_id=${eq(owner)}&connection_id=${eq(connection.id)}&chat_id=${eq(chat)}&limit=1`
     );
-    if (settings?.ai_allowed && !settings.auto_send_since) {
+    if (!settings || (settings.ai_allowed && !settings.auto_send_since)) {
       const account = await tenantAccount(owner);
       if (account.enabled && account.consent_at) {
-        await tenantDb("rpc/tenant_set_auto_send", "POST", {
-          p_owner: owner, p_connection: connection.id, p_chat: chat, p_enabled: true
-        });
+        if (!settings) {
+          await tenantDb("tenant_conversations", "POST", {
+            owner_id: owner, connection_id: connection.id, chat_id: chat, ai_allowed: true
+          }, "resolution=ignore-duplicates,return=minimal");
+          [settings] = await tenantDb<Array<{ ai_allowed: boolean; auto_send_since: string | null }>>(
+            `tenant_conversations?select=ai_allowed,auto_send_since&owner_id=${eq(owner)}&connection_id=${eq(connection.id)}&chat_id=${eq(chat)}&limit=1`
+          );
+        }
+        if (settings?.ai_allowed && !settings.auto_send_since) {
+          await tenantDb("rpc/tenant_set_auto_send", "POST", {
+            p_owner: owner, p_connection: connection.id, p_chat: chat, p_enabled: true
+          });
+        }
       }
     }
   }

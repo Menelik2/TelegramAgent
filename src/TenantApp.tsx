@@ -200,7 +200,6 @@ export default function TenantApp() {
     });
   };
   const allowAllEligibleChats = async () => {
-    if (!window.confirm("Allow AI for all your existing chats where Telegram grants reply permission? This will not affect other users or chats without reply access.")) return;
     await act(async () => {
       setBulkNotice("");
       const result = await api("/inbox/ai/bulk", "PUT", { confirm: "ALLOW_AI_FOR_MY_ELIGIBLE_CHATS" });

@@ -202,6 +202,7 @@ describe("opt-in automatic delivery", () => {
     if (reason === "owner replied") await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"Already answered"});
     await processTenantJob(await claim());
     expect(sent.map(m=>m.text)).toEqual(reason === "owner replied" ? ["Already answered"] : []);
+    expect((await db.query("select ai_draft from tenant_messages where direction='incoming'")).rows).toEqual([{ai_draft:null}]);
   });
   it("does not retry an uncertain Telegram delivery", async () => {
     await connect(1); await auto(true); await ingest(1,"301");

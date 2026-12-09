@@ -263,6 +263,15 @@ export async function processTenantJob(job: TenantJob): Promise<void> {
         }));
         return;
       }
+      // A failed send claim can mean a budget limit or a newer manual reply.
+      // Do not turn an automatic reply into a draft unless the owner switched modes.
+      const [current] = await tenantDb<Array<{ auto_send_since?: string | null }>>(
+        `tenant_conversations?owner_id=${eq(job.owner_id)}&connection_id=${eq(job.connection_id)}&chat_id=${eq(job.chat_id)}&limit=1`
+      );
+      if (!current || current.auto_send_since) {
+        await tenantFinish(job, "cancelled");
+        return;
+      }
     }
     await tenantDb("rpc/tenant_save_reply_draft", "POST", {
       p_owner: job.owner_id, p_update: job.update_id, p_draft: reply

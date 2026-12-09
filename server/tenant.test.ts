@@ -204,6 +204,21 @@ describe("opt-in automatic delivery", () => {
     expect(sent.map(m=>m.text)).toEqual(reason === "owner replied" ? ["Already answered"] : []);
     expect((await db.query("select ai_draft from tenant_messages where direction='incoming'")).rows).toEqual([{ai_draft:null}]);
   });
+  it("retries a temporary AI outage before sending a single reply", async () => {
+    await connect(1); await auto(true); await ingest(1,"451");
+    vi.mocked(generateReply).mockRejectedValueOnce(new Error("Gemini API request failed (503).")).mockResolvedValueOnce("Recovered");
+    await processTenantJob(await claim());
+    expect(generateReply).toHaveBeenCalledTimes(2);
+    expect(sent.map(message => message.text)).toEqual(["Recovered"]);
+    expect((await db.query("select status from tenant_jobs where update_id='451'")).rows).toEqual([{status:"sent"}]);
+  });
+  it("does not retry rejected AI credentials", async () => {
+    await connect(1); await auto(true); await ingest(1,"452");
+    vi.mocked(generateReply).mockRejectedValueOnce(new Error("Gemini API request failed (401)."));
+    await processTenantJob(await claim());
+    expect(generateReply).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
   it("does not retry an uncertain Telegram delivery", async () => {
     await connect(1); await auto(true); await ingest(1,"301");
     loseDeliveryResponse=true;

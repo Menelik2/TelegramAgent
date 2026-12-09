@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { checkOperationDeadline, operationSignal, withoutOperationDeadline } from "./operation-deadline.js";
 import { tenantCredential, tenantCredentialStatus } from "./tenant-credentials.js";
 import { tenantWorkerMode } from "./tenant-worker-config.js";
@@ -262,7 +263,20 @@ export async function processTenantJob(job: TenantJob): Promise<void> {
       const author = m.direction === "incoming" ? "Contact" : m.ai_generated ? "Agent" : "Owner writing example";
       return [JSON.stringify({ author, text: m.body.slice(0, 760) })];
     }).join("\n").slice(-16000);
-    const reply = await generateReply({ incomingText: message.body, tone: account.tone, language: account.language, replyLength: "natural conversation", recentContext: context }, credential ? { provider: "gemini", model: credential.model, fallbackEnabled: false, apiKey: credential.apiKey } : undefined);
+    const replyInput = { incomingText: message.body, tone: account.tone, language: account.language, replyLength: "natural conversation", recentContext: context };
+    const provider = credential ? { provider: "gemini" as const, model: credential.model, fallbackEnabled: false, apiKey: credential.apiKey } : undefined;
+    let reply: string;
+    try {
+      reply = await generateReply(replyInput, provider);
+    } catch (error) {
+      // A provider outage before any Telegram send can be retried safely once.
+      const transient = error instanceof TypeError || (error instanceof Error &&
+        (error.name === "TimeoutError" || /API request failed \((?:408|425|5\d\d)\)/.test(error.message)));
+      if (!transient) throw error;
+      await delay(1500, undefined, { signal: operationSignal(3000) });
+      checkOperationDeadline();
+      reply = await generateReply(replyInput, provider);
+    }
     if (reply === "[ESCALATE]") { await tenantFinish(job, "cancelled"); return; }
     if (!(await tenantAccount(job.owner_id)).enabled || !(await verifyTenantConnection(job.owner_id, job.connection_id))) { await tenantFinish(job, "cancelled"); return; }
     if (since) {

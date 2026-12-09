@@ -58,8 +58,8 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
     try {
       const response = await apiRequest("/api/agent/tenant-inbox/" + encodeURIComponent(ownerId));
       const data = await readJson(response);
-      if (!response.ok) throw new Error(data.error || "Access denied.");
-      if (requestId === supportRequest.current) setThreads(data.conversations || []);
+      if (!response.ok) throw new Error(data.error || (response.status === 403 ? "Owner has not granted admin inbox access." : "Access denied."));
+      if (requestId === supportRequest.current) setThreads(Array.isArray(data.conversations) ? data.conversations : []);
     } catch (e) {
       if (requestId === supportRequest.current) setSupportError(e instanceof Error ? e.message : "Could not open support inbox.");
     } finally {
@@ -68,10 +68,7 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
   };
 
   const openThread = async (thread: { connection_id: string; chat_id: string }, ownerId = viewOwner) => {
-    if (!ownerId) {
-      setSupportError("Select an account first.");
-      return;
-    }
+    if (!ownerId) return;
     const requestId = ++supportRequest.current;
     setViewChat(thread.chat_id);
     setViewConnection(thread.connection_id);
@@ -90,9 +87,9 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
       );
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Access denied.");
-      if (requestId === supportRequest.current) setSupportMessages(data.messages || []);
+      if (requestId === supportRequest.current) setSupportMessages(Array.isArray(data.messages) ? data.messages : []);
     } catch (e) {
-      if (requestId === supportRequest.current) setSupportError(e instanceof Error ? e.message : "Could not open messages.");
+      if (requestId === supportRequest.current) setSupportError(e instanceof Error ? e.message : "Could not load messages.");
     } finally {
       if (requestId === supportRequest.current) setSupportLoading(false);
     }
@@ -100,32 +97,28 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
 
   const sendSupportReply = async () => {
     const text = supportDraft.trim();
-    if (!viewOwner || !viewConnection || !viewChat || !text || supportSending) return;
+    if (!viewOwner || !viewChat || !viewConnection || !text || supportSending) return;
     setSupportSending(true);
     setSupportError("");
     try {
       const response = await apiRequest("/api/agent/tenant-inbox/" + encodeURIComponent(viewOwner) + "/reply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ connection: viewConnection, chat: viewChat, text }),
+        body: JSON.stringify({ connection: viewConnection, chat: viewChat, text })
       });
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Send failed.");
       setSupportDraft("");
-      setSupportMessages((prev) => [
-        ...prev,
-        { id: Date.now(), body: text, direction: "outgoing", created_at: new Date().toISOString() },
-      ]);
+      await openThread({ connection_id: viewConnection, chat_id: viewChat }, viewOwner);
     } catch (e) {
-      setSupportError(e instanceof Error ? e.message : "Could not send reply.");
+      setSupportError(e instanceof Error ? e.message : "Send failed.");
     } finally {
       setSupportSending(false);
     }
   };
 
   const closeSupport = () => {
-    ++supportRequest.current;
-    setSupportLoading(false);
+    supportRequest.current++;
     setViewOwner("");
     setViewChat("");
     setViewConnection("");
@@ -133,157 +126,155 @@ function TenantUsersPanel({ apiRequest }: { apiRequest: (path: string, init?: Re
     setSupportMessages([]);
     setSupportError("");
     setSupportDraft("");
+    setSupportLoading(false);
   };
 
-  const load = async (nextOffset = 0) => {
+  const loadUsers = async (nextOffset = 0) => {
     setLoading(true);
     setError("");
     try {
       const response = await apiRequest("/api/agent/tenant-users?offset=" + nextOffset);
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "Unable to load users.");
-      setEnabled(data.enabled !== false);
-      setUsers((previous) => (nextOffset ? [...previous, ...(data.users || [])] : data.users || []));
-      setHasMore(data.hasMore === true);
-      setOffset(Number(data.nextOffset || 0));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Unable to load users.");
+      if (data.enabled === false) {
+        setEnabled(false);
+        setUsers([]);
+        setHasMore(false);
+        return;
+      }
+      setEnabled(true);
+      const page = Array.isArray(data.users) ? data.users : [];
+      setUsers(nextOffset ? [...users, ...page] : page);
+      setOffset(nextOffset + page.length);
+      setHasMore(Boolean(data.hasMore));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to load users.");
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    void load();
+    void loadUsers(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
-    <div className="tenant-users-page">
+    <div className="users-page">
       <div className="page-heading">
         <div>
-          <div className="eyebrow">Administrator</div>
-          <h1>Connected users</h1>
-          <p>Account health, private inbox access, and support replies when an owner grants permission.</p>
+          <div className="eyebrow">CONNECTED ACCOUNTS</div>
+          <h1>Users</h1>
         </div>
-        <button className="secondary-button" onClick={() => void load(0)} disabled={loading} aria-label="Refresh connected users">
+        <button className="secondary-button" onClick={() => void loadUsers(0)} disabled={loading}>
           {loading ? "Loading…" : "Refresh"}
         </button>
       </div>
 
       {!enabled ? (
-        <div className="notice-card" role="status">
-          <ShieldCheck size={18} aria-hidden />
-          <div>
-            <b>Multi-user mode is disabled</b>
-            <p>Enable MULTI_USER_ENABLED=true on the server to list connected accounts.</p>
-          </div>
+        <div className="panel">
+          <p className="helper-text">Multi-user mode is off. Enable multi-user + Supabase tenant tables to manage connected accounts here.</p>
         </div>
       ) : null}
 
       {error ? (
-        <div className="notice-card" role="alert">
-          <ShieldCheck size={18} aria-hidden />
-          <div>
-            <b>Unable to load users</b>
-            <p>{error}</p>
-          </div>
+        <div className="panel">
+          <p className="helper-text" style={{ color: "#b91c1c" }}>{error}</p>
         </div>
       ) : null}
 
-      <div className="panel tenant-users-list">
-        <div className="section-head" style={{ padding: "16px 16px 0" }}>
-          <h3>
-            Registered accounts ({users.length}
-            {hasMore ? "+" : ""})
-          </h3>
-          <span className="helper-text" style={{ margin: 0 }}>
-            Private inbox requires owner support permission
-          </span>
-        </div>
-
-        {!loading && !users.length && !error ? (
-          <div className="empty-state">
-            <b>No accounts yet</b>
-            <p>When multi-user accounts connect through the bot, they appear here.</p>
-          </div>
-        ) : null}
-
-        {users.map((user) => (
-          <div className="tenant-user-row" key={user.ownerId}>
-            <div className="tenant-user-avatar" aria-hidden>
-              <Users size={18} />
+      {enabled ? (
+        <div className="panel">
+          {!loading && !users.length && !error ? (
+            <div className="inbox-empty">
+              <Users size={22} />
+              <b>No connected accounts yet</b>
+              <p>When people connect the bot as a Business assistant and consent, they appear here.</p>
             </div>
-            <div className="tenant-user-details">
-              <b>Telegram ID {user.ownerId}</b>
-              <span>Registered {user.registeredAt ? new Date(user.registeredAt).toLocaleDateString() : "—"}</span>
-            </div>
-            <div className="tenant-user-status">
-              <span className={user.automationEnabled ? "permission-chip enabled" : "permission-chip"}>
-                {user.automationEnabled ? "Auto-reply on" : "Paused"}
-              </span>
-              <span>
-                {user.readyConnections}/{user.connections} ready
-              </span>
-              <span>{user.consentGiven ? "Consent recorded" : "Consent pending"}</span>
-              <span className={user.adminInboxAccess ? "permission-chip enabled" : "permission-chip"}>
-                {user.adminInboxAccess ? "Inbox access on" : "Inbox access off"}
-              </span>
-              <button
-                className="secondary-button compact"
-                disabled={supportLoading || !user.adminInboxAccess}
-                title={user.adminInboxAccess ? "Open private inbox" : "Owner must enable support inbox access"}
-                onClick={() => void openSupport(user.ownerId)}
-              >
-                View & reply
-              </button>
-            </div>
-          </div>
-        ))}
+          ) : null}
 
-        {hasMore ? (
-          <div style={{ padding: 16 }}>
-            <button className="secondary-button" disabled={loading} onClick={() => void load(offset)}>
-              {loading ? "Loading…" : "Load more users"}
+          {users.map((user) => (
+            <div className="tenant-user-row" key={user.ownerId}>
+              <div className="tenant-user-main">
+                <div className="tenant-user-avatar">{user.ownerId.slice(-2)}</div>
+                <div>
+                  <b>Owner {user.ownerId}</b>
+                  <span className="helper-text" style={{ display: "block", margin: 0 }}>
+                    {user.connections} connection{user.connections === 1 ? "" : "s"} · {user.readyConnections} ready
+                    {user.registeredAt ? " · " + new Date(user.registeredAt).toLocaleDateString() : ""}
+                  </span>
+                </div>
+              </div>
+              <div className="tenant-user-status">
+                <span className={user.automationEnabled ? "permission-chip enabled" : "permission-chip"}>
+                  {user.automationEnabled ? "Automation on" : "Paused"}
+                </span>
+                <span className={user.consentGiven ? "permission-chip enabled" : "permission-chip"}>
+                  {user.consentGiven ? "Consented" : "No consent"}
+                </span>
+                <span className={user.adminInboxAccess ? "permission-chip enabled" : "permission-chip"}>
+                  {user.adminInboxAccess ? "Inbox access on" : "Inbox access off"}
+                </span>
+                <button
+                  className="secondary-button compact"
+                  disabled={supportLoading || !user.adminInboxAccess}
+                  title={user.adminInboxAccess ? "Open private inbox" : "Owner must enable support inbox access"}
+                  onClick={() => void openSupport(user.ownerId)}
+                >
+                  View & reply
+                </button>
+              </div>
+            </div>
+          ))}
+
+          {hasMore ? (
+            <button className="secondary-button" style={{ marginTop: 12 }} disabled={loading} onClick={() => void loadUsers(offset)}>
+              {loading ? "Loading…" : "Load more"}
             </button>
-          </div>
-        ) : null}
-      </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {viewOwner ? (
-        <section className="panel support-inbox-panel" aria-label={`Support inbox for ${viewOwner}`}>
-          <div className="section-head">
-            <h3>Support inbox · {viewOwner}</h3>
-            <button className="secondary-button compact" onClick={closeSupport}>
-              Close
-            </button>
+        <section className="panel" style={{ marginTop: 16 }}>
+          <div className="page-heading" style={{ marginBottom: 12 }}>
+            <div>
+              <div className="eyebrow">SUPPORT INBOX</div>
+              <h2 style={{ margin: 0, fontSize: 18 }}>Owner {viewOwner}</h2>
+            </div>
+            <button className="secondary-button compact" onClick={closeSupport}>Close</button>
           </div>
-          <p className="helper-text" style={{ marginTop: 0 }}>
-            Requires the owner’s support-inbox permission. Access is audited. You can read messages and send private replies through their connected Telegram business connection.
-          </p>
-          {supportError ? (
-            <p role="alert" className="helper-text" style={{ color: "#ffb5c0" }}>
-              {supportError}
-            </p>
-          ) : null}
-          {supportLoading ? <p className="helper-text">Loading…</p> : null}
 
-          <div className="thread-chips">
-            {threads.map((thread) => (
+          {supportError ? <p className="helper-text" style={{ color: "#b91c1c" }}>{supportError}</p> : null}
+          {supportLoading && !threads.length && !viewChat ? <p className="helper-text">Loading threads…</p> : null}
+
+          <div className="filter-row" style={{ flexWrap: "wrap", border: 0, padding: "0 0 12px" }}>
+            {threads.map((thread) => {
+              const label = /^[0-9-]+$/.test(thread.chat_id)
+                ? "User · " + thread.chat_id.slice(-4)
+                : thread.chat_id;
+              const when = thread.last_at
+                ? new Date(thread.last_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+                : "";
+              return (
               <button
+                type="button"
                 className={
                   "secondary-button compact" +
                   (viewChat === thread.chat_id && viewConnection === thread.connection_id ? " running" : "")
                 }
                 key={thread.connection_id + "~" + thread.chat_id}
                 onClick={() => void openThread(thread)}
+                title={"Chat " + thread.chat_id}
               >
-                {thread.chat_id} · {new Date(thread.last_at).toLocaleDateString()}
+                {label}{when ? " · " + when : ""}
               </button>
-            ))}
+              );
+            })}
           </div>
 
           {!supportLoading && !supportError && threads.length === 0 ? (
-            <div className="empty-state">
+            <div className="inbox-empty">
               <b>No stored conversations</b>
               <p>When this account receives messages, threads will appear here.</p>
             </div>

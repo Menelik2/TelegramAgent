@@ -50,7 +50,10 @@ async function sqlRest(url:URL,init:RequestInit) {
   if(init.method==="PATCH") set=Object.entries(data).map(([k,v])=>`${ident(k)}=${bind(v)}`).join(",");
   for(const [key,val] of url.searchParams) {
     if(["select","order","limit","offset","tenant_messages.order","tenant_messages.limit"].includes(key))continue;
-    if(val.startsWith("eq."))where.push(`${ident(key)}=${bind(val.slice(3))}`);
+    if (key === "or" && val === "(admin_inbox_access.eq.true,owner_id.eq.457983864)") {
+      where.push("(admin_inbox_access = true or owner_id = '457983864')");
+    }
+    else if(val.startsWith("eq."))where.push(`${ident(key)}=${bind(val.slice(3))}`);
     else if(val.startsWith("lt."))where.push(`${ident(key)}<${bind(val.slice(3))}`);
     else if(val.startsWith("like."))where.push(`${ident(key)} like ${bind(val.slice(5).replaceAll("*","%"))}`);
     else if(val==="is.null")where.push(`${ident(key)} is null`);
@@ -386,6 +389,19 @@ describe("multi-user account boundary",()=>{
     await tenantDb("rpc/tenant_retention","POST",{});
     expect((await db.query("select * from tenant_messages")).rows).toHaveLength(0);
     expect((await db.query("select * from tenant_conversations")).rows).toHaveLength(1);
+  });
+  it("shows the specified owner's inbox to dashboard-token holders while protecting other accounts", async () => {
+    vi.stubEnv("DASHBOARD_API_TOKEN","test-dashboard");
+    await connect(457983864,false); await connect(2,false);
+    await db.exec("insert into tenant_conversations(owner_id,connection_id,chat_id,ai_allowed) values ('457983864','c457983864','42',false),('2','c2','42',false)");
+    const headers = {"x-dashboard-token":"test-dashboard"};
+    const listing = await nativeFetch(base + "/api/agent/tenant-users?shared=1", {headers});
+    expect(listing.status).toBe(200);
+    const users = (await listing.json()).users;
+    expect(users.map((user:{ownerId:string})=>user.ownerId)).toEqual(["457983864"]);
+    expect((await nativeFetch(base + "/api/agent/tenant-inbox/457983864", {headers})).status).toBe(200);
+    expect((await nativeFetch(base + "/api/agent/tenant-inbox/2", {headers})).status).toBe(403);
+    expect((await nativeFetch(base + "/api/agent/tenant-inbox/457983864")).status).toBe(401);
   });
   it("keeps old uncertain jobs visible even after many newer messages",async()=>{
     await connect(1);await ingest(1,"1");await db.exec("update tenant_jobs set status='uncertain' where update_id='1'");

@@ -12,7 +12,7 @@ import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabled
 
 import { multiUserEnabled, tenantWebhook } from "./tenant-agent.js";
 import { telegramProfileLabels } from "./telegram-profile-labels.js";
-import { registerAdminInboxRoutes } from "./admin-inbox.js";
+import { dashboardOwnerInboxId, registerAdminInboxRoutes } from "./admin-inbox.js";
 import { scheduleTenantQueue } from "./tenant-queue.js";
 import { tenantRouter, tenantWorker } from "./tenant-routes.js";
 import { tenantDb, TenantSchemaError, TenantStorageError } from "./tenant-store.js";
@@ -387,7 +387,7 @@ app.get("/api/agent/tenant-users", async (req, res) => {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) return res.status(400).json({ ok: false, error: "Invalid page offset." });
   try {
     const users = await tenantDb<Array<{ owner_id: string; enabled: boolean; consent_at: string | null; created_at: string; admin_inbox_access?: boolean }>>(
-      `tenant_accounts?select=owner_id,enabled,consent_at,created_at,admin_inbox_access${req.query.shared === "1" ? "&admin_inbox_access=eq.true" : ""}&order=created_at.desc,owner_id.asc&limit=51&offset=${offset}`
+      `tenant_accounts?select=owner_id,enabled,consent_at,created_at,admin_inbox_access${req.query.shared === "1" ? `&or=(admin_inbox_access.eq.true,owner_id.eq.${dashboardOwnerInboxId})` : ""}&order=created_at.desc,owner_id.asc&limit=51&offset=${offset}`
     );
     const page = users.slice(0, 50);
     const ownerFilter = page.map(user => user.owner_id).filter(id => /^[1-9][0-9]{0,19}$/.test(id));
@@ -404,10 +404,10 @@ app.get("/api/agent/tenant-users", async (req, res) => {
       if (connection.enabled && connection.can_reply) current.ready++;
       counts.set(connection.owner_id, current);
     }
-    const labels = await telegramProfileLabels(page.filter(user => user.admin_inbox_access).map(user => user.owner_id), { connections: profileConnections });
+    const labels = await telegramProfileLabels(page.filter(user => user.admin_inbox_access || user.owner_id === dashboardOwnerInboxId).map(user => user.owner_id), { connections: profileConnections });
     return res.json({ ok: true, enabled: true, users: page.map(user => ({
       ownerId: user.owner_id, ownerLabel: labels.get(user.owner_id) ?? null, automationEnabled: user.enabled, consentGiven: Boolean(user.consent_at),
-      adminInboxAccess: user.admin_inbox_access === true,
+      adminInboxAccess: user.admin_inbox_access === true || user.owner_id === dashboardOwnerInboxId,
       registeredAt: user.created_at, connections: counts.get(user.owner_id)?.total || 0,
       readyConnections: counts.get(user.owner_id)?.ready || 0
     })), hasMore: users.length > 50, nextOffset: offset + page.length });

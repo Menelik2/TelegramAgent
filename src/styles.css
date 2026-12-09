@@ -956,3 +956,9 @@ a { color: var(--brand-soft); }
     transition-duration: 0.01ms !important;
   }
 }
+
+.provider-fallback { justify-content: flex-start; align-items: flex-start; }
+.provider-fallback input { flex: none; margin-top: 3px; }
+.provider-fallback span { min-width: 0; }
+.provider-fallback b, .provider-fallback small { display: block; }
+.provider-fallback small { margin-top: 5px; color: var(--text-muted); line-height: 1.5; }

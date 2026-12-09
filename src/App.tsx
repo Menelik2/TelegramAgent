@@ -165,6 +165,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
   const [verifying, setVerifying] = useState(false);
   const [settingsRevision, setSettingsRevision] = useState(0);
   const [aiSettingsError, setAiSettingsError] = useState("");
+  const [aiActionResult, setAiActionResult] = useState<{error: boolean; text: string} | null>(null);
   const [query, setQuery] = useState("");
   const [mobileThreadId, setMobileThreadId] = useState("");
   const [automation, setAutomation] = useState<boolean | null>(null);
@@ -323,6 +324,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
   const runModelAction = async (test: boolean) => {
     if (aiSettingsLoading) return;
     setAiSettingsLoading(true);
+    setAiActionResult(null);
     try {
       const response = await apiRequest(test ? "/api/agent/ai-settings/test" : "/api/agent/ai-settings", {
         method: test ? "POST" : "PUT",
@@ -331,8 +333,8 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
       });
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "AI model request failed.");
-      flash(test ? "AI model test passed." : "AI provider settings saved.");
-    } catch (error) { flash(error instanceof Error ? error.message : "AI model request failed."); }
+      setAiActionResult({error: false, text: test ? "Model test passed." : "AI provider settings saved."});
+    } catch (error) { setAiActionResult({error: true, text: error instanceof Error ? error.message : "AI model request failed."}); }
     finally { setAiSettingsLoading(false); }
   };
   const contacts = inbox.state.contacts || [];
@@ -432,14 +434,15 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
             <select id="ai-model" className="form-control" value={aiModel} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onChange={e => setAiModel(e.target.value)}>
               {(aiProviders.find(p => p.id === aiProvider)?.models || (aiProvider === "openai" ? ["gpt-4o-mini","gpt-4o"] : ["gemini-3.5-flash-lite"])).map(model => <option key={model} value={model}>{model}</option>)}
             </select>
-            <label className="toggle-row" style={{ marginTop: 12 }}>
-              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError) || !aiProviders.some(p => p.id !== aiProvider && p.configured)} onChange={e => setAiFallbackEnabled(e.target.checked)} />
-              <span><b>Automatic provider fallback</b><small>Use the other configured provider if this one has a temporary outage or quota limit.</small></span>
+            <label className="toggle-row provider-fallback" style={{ marginTop: 12 }}>
+              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError) || (!aiFallbackEnabled && !aiProviders.some(p => p.id !== aiProvider && p.configured))} onChange={e => setAiFallbackEnabled(e.target.checked)} />
+              <span><b>Automatic provider fallback</b><small>Use another configured provider during a temporary outage or quota limit.</small></span>
             </label>
             <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
               <button type="button" className="secondary-button compact" disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onClick={() => void runModelAction(false)}>Save AI settings</button>
               <button type="button" className="secondary-button compact" disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onClick={() => void runModelAction(true)}>Test model</button>
             </div>
+            {aiActionResult && <p role={aiActionResult.error ? "alert" : "status"}>{aiActionResult.text}</p>}
           </div>
           <div style={{ marginTop: 16 }}><WebhookPanel enabled={Boolean(dashboardToken)} apiRequest={apiRequest} readJson={readJson} /></div>
         </div>

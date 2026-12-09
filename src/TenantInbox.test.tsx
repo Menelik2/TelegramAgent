@@ -224,16 +224,13 @@ it("shows the Telegram username in the conversation list and thread heading", as
   expect(screen.getByText("See you soon")).toBeTruthy();
 });
 
-it("loads the AI draft into the composer without sending it", async () => {
+it("shows automatic replies without exposing old AI drafts", async () => {
   conversations[0].ai_allowed = true;
-  history["42"][0].ai_draft = "Suggested reply";
+  history["42"][0].ai_draft = "Old suggestion";
   await open();
-  fireEvent.click(screen.getByRole("button", { name: "Use draft" }));
-  expect(composer().value).toBe("Suggested reply");
-  expect(sends).toEqual([]);
-  fireEvent.change(composer(), { target: { value: "Edited reply" } });
-  fireEvent.click(send());
-  await waitFor(() => expect(sends[0]).toMatchObject({ text: "Edited reply" }));
+  expect(screen.getByText("Automatic replies on")).toBeTruthy();
+  expect(screen.queryByText("Old suggestion")).toBeNull();
+  expect(screen.queryByRole("button", {name:"Use draft"})).toBeNull();
 });
 
 describe("user inbox workspace", () => {
@@ -267,18 +264,15 @@ describe("user inbox workspace", () => {
     conversations[0].auto_send = true;
     await open();
     expect(screen.getByText("AI waiting for reply access")).toBeTruthy();
-    expect(screen.queryByText("Sending automatically")).toBeNull();
+    expect(screen.queryByText("Automatic replies on")).toBeNull();
     expect(composer().disabled).toBe(true);
-    expect((screen.getByRole("button", {name:"Switch to drafts"}) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByRole("button", {name:"Switch to drafts"})).toBeNull();
   });
-  it("switches a selected chat between drafts and automatic delivery", async () => {
+  it("enables automatic replies with a single action", async () => {
     await open();
     fireEvent.click(screen.getByRole("button", {name:"Allow AI"}));
-    fireEvent.click(await screen.findByRole("button", {name:"Send automatically"}));
-    await screen.findByText("Sending automatically");
-    fireEvent.click(screen.getByRole("button", {name:"Switch to drafts"}));
-    await screen.findByRole("button", {name:"Send automatically"});
-    expect(sends).toEqual([]);
+    await screen.findByText("Automatic replies on");
+    expect(screen.queryByRole("button", {name:"Send automatically"})).toBeNull();
   });
   it("keeps manual replies available when a mode update fails", async () => {
     await open();
@@ -456,7 +450,7 @@ describe("user inbox workspace", () => {
     const sync = intervals.mock.calls.find(([, interval]) => interval === 15000)?.[0];
     expect(typeof sync).toBe("function");
     if (typeof sync === "function") await act(async () => sync());
-    expect(await screen.findByText("New dashboard draft")).toBeTruthy();
+    expect(screen.queryByText("New dashboard draft")).toBeNull();
     expect(screen.getByText("Older copy")).toBeTruthy();
   });
 

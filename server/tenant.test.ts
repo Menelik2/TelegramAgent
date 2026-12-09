@@ -190,7 +190,7 @@ describe("opt-in automatic delivery", () => {
     vi.mocked(generateReply).mockImplementationOnce(async()=>{await auto(false);return "Review me";});
     await processTenantJob(await claim());
     expect(sent).toEqual([]);
-    expect((await db.query("select ai_draft from tenant_messages")).rows).toEqual([{ai_draft:"Review me"}]);
+    expect((await db.query("select ai_draft from tenant_messages")).rows).toEqual([{ai_draft:null}]);
     await auto(true); await request("/automation",1,"PUT",{enabled:false});
     expect((await db.query("select auto_send_since from tenant_conversations")).rows).toEqual([{auto_send_since:null}]);
   });
@@ -292,7 +292,7 @@ describe("multi-user account boundary",()=>{
     expect(generateReply).toHaveBeenCalledWith(expect.objectContaining({incomingText:"private-for-1",tone:"tone-1"}),undefined);
     expect(JSON.stringify(vi.mocked(generateReply).mock.calls)).not.toContain("private-for-2");
     expect(sent).toEqual([]);
-    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='1'")).rows[0].status).toBe("drafted");
+    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='1'")).rows[0].status).toBe("cancelled");
   });
   it("serializes jobs in one chat but lets another account proceed",async()=>{
     await connect(1);await connect(2);await ingest(1,"1");await ingest(1,"2");await ingest(2,"3");
@@ -364,7 +364,7 @@ describe("multi-user account boundary",()=>{
     await connect(1);await ingest(1,"1");
     const response=await nativeFetch(base+"/api/tenant-worker",{headers:{authorization:"Bearer "+"x".repeat(40)}});
     expect(response.status).toBe(200);expect(sent).toEqual([]);
-    expect((await db.query("select ai_draft from tenant_messages")).rows).toEqual([{ai_draft:"Test reply"}]);
+    expect((await db.query("select ai_draft from tenant_messages")).rows).toEqual([{ai_draft:null}]);
     await db.exec("update tenant_messages set created_at=now()-interval '8 days'");
     await tenantDb("rpc/tenant_retention","POST",{});
     expect((await db.query("select * from tenant_messages")).rows).toHaveLength(0);
@@ -486,11 +486,10 @@ describe("automatic reply activation",()=>{
     await db.exec("update tenant_jobs set available_at=now()-interval '1 second'");
     const response=await nativeFetch(base+"/api/tenant-worker",{headers:{authorization:"Bearer "+"x".repeat(40)}});
     expect(response.status).toBe(200);expect((await response.json()).processed).toBe(1);
-    expect(sent).toEqual([]);
+    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c1",chat_id:"42",text:"Test reply"})]);
     const history = await (await request("/messages?connection=c1&chat=42")).json();
-    expect(history.messages[0]).toMatchObject({ direction: "incoming", ai_draft: "Test reply" });
-    expect((await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"Edited draft"})).status).toBe(200);
-    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c1",chat_id:"42",text:"Edited draft"})]);
+    expect(history.messages[0]).toMatchObject({ direction: "incoming", ai_draft: null });
+
   });
 });
 
@@ -636,12 +635,10 @@ describe("automatic webhook worker",()=>{
     const result=await webhook(incoming());expect(result.status).toBe(200);
     expect(waitUntil).toHaveBeenCalledTimes(1);expect(sent).toEqual([]);
     release();await finish();
-    expect(sent).toEqual([]);
+    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c1",chat_id:"42",text:"Test reply"})]);
     const history = await (await request("/messages?connection=c1&chat=42")).json();
-    expect(history.messages[0]).toMatchObject({ direction: "incoming", ai_draft: "Test reply" });
-    expect((await request("/reply",1,"POST",{connection:"c1",chat:"42",text:"Edited draft"})).status).toBe(200);
-    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c1",chat_id:"42",text:"Edited draft"})]);
-    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='601'")).rows[0].status).toBe("drafted");
+    expect(history.messages[0]).toMatchObject({ direction: "incoming", ai_draft: null });
+    expect((await db.query<{status:string}>("select status from tenant_jobs where update_id='601'")).rows[0].status).toBe("sent");
     expect((await nativeFetch(base+"/api/tenant-worker")).status).toBe(401);
   });
   it("retains explicit external mode and rejects invalid configuration",async()=>{
@@ -664,13 +661,13 @@ describe("automatic webhook worker",()=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);await connect(2);
     const responses=await Promise.all([webhook(incoming()),webhook(incoming()),webhook(incoming(602,2))]);
     expect(responses.every(r=>r.ok)).toBe(true);await finish();
-    expect(sent).toEqual([]);
-    expect((await db.query("select * from tenant_jobs where status='drafted'")).rows).toHaveLength(2);
+    expect(sent).toHaveLength(2);
+    expect((await db.query("select * from tenant_jobs where status='sent'")).rows).toHaveLength(2);
   });
   it("continues through several queued messages in the same conversation",async()=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);
     await Promise.all([webhook(incoming(601)),webhook(incoming(602)),webhook(incoming(603))]);await finish();
-    expect(sent).toEqual([]);expect((await db.query("select * from tenant_jobs where status='drafted'")).rows).toHaveLength(3);
+    expect(sent).toHaveLength(3);expect((await db.query("select * from tenant_jobs where status='sent'")).rows).toHaveLength(3);
   });
   it.each(["pause","revoke","cleanup"])("stops background delivery after %s during the delay",async action=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);
@@ -688,9 +685,9 @@ describe("automatic webhook worker",()=>{
     failQueueLookup = true;
     expect((await webhook(incoming())).status).toBe(200);
     await finish();
-    expect((await db.query("select status from tenant_jobs where update_id='601'")).rows).toEqual([{ status: "drafted" }]);
+    expect((await db.query("select status from tenant_jobs where update_id='601'")).rows).toEqual([{ status: "sent" }]);
     expect((await db.query("select id from tenant_messages where direction='incoming'")).rows).toHaveLength(1);
-    expect(sent).toEqual([]);
+    expect(sent).toHaveLength(1);
   });
   it("fails closed when durable ingestion fails",async()=>{
     vi.stubEnv("TENANT_WORKER_MODE","webhook");await connect(1);brokenStorage=true;
@@ -802,7 +799,7 @@ describe("per-conversation AI consent", () => {
     const prompt = vi.mocked(generateReply).mock.calls[0][0];
     expect(prompt.incomingText).toBe("approved incoming");
     expect(prompt.recentContext).toBe("");
-    expect(sent.map(m => m.text)).toEqual(["private human response"]);
+    expect(sent.map(m => m.text)).toEqual(["private human response", "Test reply"]);
     expect(await claim()).toBeUndefined();
     await request("/history",1,"DELETE",undefined,{"x-confirm-inbox-cleanup":"DELETE_STORED_COPIES_ONLY"});
     expect((await (await request("/inbox")).json()).conversations[0]).toMatchObject({ai_allowed:true,last_message:null});

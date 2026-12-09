@@ -190,6 +190,22 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
   const sender = String(message.from?.id) === String(message.chat.id) ? message.from : undefined;
   const username = safeText(message.chat.username || sender?.username, 32);
   const displayName = safeText([message.chat.first_name || sender?.first_name, message.chat.last_name || sender?.last_name].filter(Boolean).join(" "), 128);
+  // Activate automatic sending before ingestion, so only new updates are eligible.
+  const owner = String(connection.user.id);
+  const chat = String(message.chat.id);
+  if (connection.rights?.can_reply) {
+    const [settings] = await tenantDb<Array<{ ai_allowed: boolean; auto_send_since: string | null }>>(
+      `tenant_conversations?select=ai_allowed,auto_send_since&owner_id=${eq(owner)}&connection_id=${eq(connection.id)}&chat_id=${eq(chat)}&limit=1`
+    );
+    if (settings?.ai_allowed && !settings.auto_send_since) {
+      const account = await tenantAccount(owner);
+      if (account.enabled && account.consent_at) {
+        await tenantDb("rpc/tenant_set_auto_send", "POST", {
+          p_owner: owner, p_connection: connection.id, p_chat: chat, p_enabled: true
+        });
+      }
+    }
+  }
   const payload = {
     p_update: String(update.update_id), p_connection: connection.id, p_chat: String(message.chat.id),
     p_text: text, p_telegram: message.message_id
@@ -273,9 +289,7 @@ export async function processTenantJob(job: TenantJob): Promise<void> {
         return;
       }
     }
-    await tenantDb("rpc/tenant_save_reply_draft", "POST", {
-      p_owner: job.owner_id, p_update: job.update_id, p_draft: reply
-    });
+    await tenantFinish(job, "cancelled");
   } catch (error) {
     if (sendClaimed) {
       const status = confirmedDelivery ? "sent" : error instanceof TelegramOperationError && error.rejected ? "failed" : "uncertain";

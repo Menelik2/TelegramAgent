@@ -9,7 +9,7 @@ type Account={owner_id:string;enabled:boolean;consent_at:string|null;tone:string
 let account:Account, writes:{path:string;body:Record<string,unknown>}[], failure:string, inboxFailure:boolean, profileFailure:boolean;
 let hold:Promise<void>|undefined;
 const json=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers:{"content-type":"application/json"}});
-const toggle=()=>screen.getByRole("checkbox",{name:"Enable AI drafts"}) as HTMLInputElement;
+const toggle=()=>screen.getByRole("checkbox",{name:"Enable Automatic replies"}) as HTMLInputElement;
 const agree=()=>fireEvent.click(screen.getByRole("checkbox",{name:/I agree to send/}));
 beforeEach(()=>{
   chats=[];modeFailure=false;replyPermission=true;storedReplyPermission=true;
@@ -55,7 +55,7 @@ beforeEach(()=>{
   }));
 });
 afterEach(()=>{cleanup();Reflect.deleteProperty(window,"Telegram");vi.unstubAllGlobals();vi.restoreAllMocks();});
-async function open(){render(<TenantApp/>);fireEvent.click(screen.getByRole("button",{name:"AI drafts & settings"}));await screen.findByRole("checkbox",{name:"Enable AI drafts"});}
+async function open(){render(<TenantApp/>);fireEvent.click(screen.getByRole("button",{name:"AI replies & settings"}));await screen.findByRole("checkbox",{name:"Enable Automatic replies"});}
 
 describe("Workspace Inbox onboarding",()=>{
   it("lets the signed-in owner enable storage from an empty Inbox without enabling AI",async()=>{
@@ -146,7 +146,7 @@ describe("private user automatic reply controls",()=>{
   it("keeps confirmed activation independent of inbox refresh errors",async()=>{
     await open();inboxFailure=true;agree();fireEvent.click(toggle());
     await screen.findByText("AI on");
-    await waitFor(()=>expect(screen.getByText(/AI drafts enabled for new messages/)).toBeTruthy());
+    await waitFor(()=>expect(screen.getByText(/Automatic replies enabled for new messages/)).toBeTruthy());
     expect(screen.queryByText("Inbox unavailable")).toBeNull();
   });
 });
@@ -236,7 +236,7 @@ describe("Allow AI activation from the conversation",()=>{
     account.consent_at="2026-11-05";modeFailure=true;
     await openInbox();fireEvent.change(screen.getByRole("textbox",{name:"Manual reply"}),{target:{value:"Manual draft"}});
     fireEvent.click(screen.getByRole("button",{name:"Enable and allow AI"}));
-    await screen.findByText(/AI drafting is enabled, but this chat/);
+    await screen.findByText(/Automatic replies are enabled, but this chat/);
     expect(chats[0].ai_allowed).toBe(false);expect(screen.queryByRole("button",{name:"Pause AI"})).toBeNull();
     expect((screen.getByRole("textbox",{name:"Manual reply"}) as HTMLTextAreaElement).value).toBe("Manual draft");
   });

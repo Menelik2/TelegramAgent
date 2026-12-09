@@ -129,7 +129,7 @@ export default function TenantApp() {
           setStatusError(
             error instanceof Error
               ? error.message
-              : "Could not refresh AI draft status.",
+              : "Could not refresh AI reply status.",
           );
       } finally {
         pending = false;
@@ -222,8 +222,8 @@ export default function TenantApp() {
       setNotice(
         result.warning ||
           (result.account.enabled
-            ? "AI drafts enabled for new messages in chats where you choose Allow AI."
-            : "AI drafting paused. Queued drafts cancelled."),
+            ? "Automatic replies enabled for new messages in AI-allowed chats."
+            : "Automatic replies paused. Queued replies cancelled."),
       );
     });
   const enableChatAi = async (chat: TenantConversation, aiConsent: boolean) => {
@@ -250,12 +250,12 @@ export default function TenantApp() {
       setStatusError("");
       if (result.account.enabled !== true)
         throw new Error(
-          "AI drafting could not be enabled. Refresh and try again.",
+          "Automatic replies could not be enabled. Refresh and try again.",
         );
       saved = await inbox.setChatAi(true, chat);
       if (!saved)
         setNotice(
-          "AI drafting is enabled, but this chat's permission could not be saved. Review the inbox error and try Allow AI again.",
+          "Automatic replies are enabled, but this chat's permission could not be saved. Review the inbox error and try Allow AI again.",
         );
     });
     return saved;
@@ -278,7 +278,7 @@ export default function TenantApp() {
           {(
             [
               ["inbox", "Inbox", Inbox],
-              ["settings", "AI drafts & settings", Settings],
+              ["settings", "AI replies & settings", Settings],
               ["activity", "Reply activity", Activity],
             ] as const
           ).map(([id, label, Icon]) => (
@@ -327,7 +327,7 @@ export default function TenantApp() {
               : !profile
                 ? "Sign-in required"
                 : profile.draftStorageReady === false
-                  ? "Drafts unavailable"
+                  ? "AI unavailable"
                   : profile.account.enabled
                     ? "AI on"
                     : "Paused"}
@@ -342,12 +342,12 @@ export default function TenantApp() {
           )}
           {statusError && (
             <div className="tenant-notice" role="alert">
-              AI draft status could not be refreshed. {statusError}
+              AI reply status could not be refreshed. {statusError}
             </div>
           )}
           {profile?.draftStorageReady === false && (
             <div className="tenant-notice" role="alert">
-              AI draft storage is unavailable. Your administrator can check the Supabase setup. Stored conversations and manual replies are still available.
+              AI reply storage is unavailable. Your administrator can check the Supabase setup. Stored conversations and manual replies are still available.
             </div>
           )}
           {!profile ? (
@@ -356,7 +356,7 @@ export default function TenantApp() {
               <h1>Your private workspace</h1>
               <p>
                 Open /dashboard in your Telegram bot to see your inbox and
-                manage AI drafts. Telegram signs you in without a shared
+                manage automatic replies. Telegram signs you in without a shared
                 password or administrator token.
               </p>
             </section>
@@ -384,7 +384,7 @@ export default function TenantApp() {
                 <>
                   <div className="tenant-page-heading">
                     <div>
-                      <h1>AI drafts & settings</h1>
+                      <h1>AI replies & settings</h1>
                       <p>
                         Choose how your assistant responds and who can access
                         your data.
@@ -461,7 +461,7 @@ export default function TenantApp() {
                         <hr />
                       </>
                     )}
-                    <h2>AI drafts</h2>
+                    <h2>Automatic replies</h2>
                     <p>
                       Connect the bot in Telegram’s Business/Secretary settings,
                       select your chats and allow replies.
@@ -492,13 +492,13 @@ export default function TenantApp() {
                         }
                         onChange={(e) => setAutomation(e.target.checked)}
                       />{" "}
-                      Enable AI drafts
+                      Enable Automatic replies
                     </label>
                     <p>
                       {!profile.account.consent_at && !consent
-                        ? "Agree to AI processing above to enable AI drafts. "
+                        ? "Agree to AI processing above to enable Automatic replies. "
                         : ""}
-                      Choose Allow AI in a chat to get drafts. Choose Send automatically in that chat to deliver new replies directly. Pausing the account resets automatic sending to drafts.
+                      Choose Allow AI in a chat to automatically reply to new messages. Pausing the account stops automatic replies.
                     </p>
                     <button
                       className="tenant-secondary"

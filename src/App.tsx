@@ -95,7 +95,7 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div className="breadcrumb">Workspace / {page}</div>
-          <div className="topbar-status">{status?.telegramConnected ? "● Telegram connected" : "○ Telegram"}</div>
+          <div className="topbar-status">{(status?.telegramConfigured || status?.telegramConnected) ? "● Telegram connected" : "○ Telegram"}</div>
         </header>
         {flashMsg ? <div className="toast">{flashMsg}</div> : null}
         <div className="content">
@@ -103,13 +103,27 @@ export default function App() {
             <div className="inbox-page">
               <div className="page-heading">
                 <div><div className="eyebrow">YOUR CONVERSATIONS</div><h1>Inbox</h1></div>
-                <button className="secondary-button" onClick={() => void refreshLiveInbox()} disabled={inboxLoading || !dashboardToken}>
-                  {inboxLoading ? "Loading…" : "Refresh"}
-                </button>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="secondary-button" onClick={() => void inbox.clear()} disabled={inboxLoading || replySending || inbox.state.cleaning || !dashboardToken} title="Delete stored message copies only; Telegram chats stay">
+                    {inbox.state.cleaning ? "Clearing…" : "Clear copies"}
+                  </button>
+                  <button className="secondary-button" onClick={() => void refreshLiveInbox()} disabled={inboxLoading || !dashboardToken}>
+                    {inboxLoading ? "Loading…" : "Refresh"}
+                  </button>
+                </div>
               </div>
+              {inbox.state.multiUser ? (
+                <div className="security-note" style={{ marginBottom: 12 }}>
+                  <ShieldCheck size={18} />
+                  <div>
+                    <b>Multi-user workspace</b>
+                    <p>This Inbox shows legacy/shared workspace threads. Each connected account has its own private inbox — open <b>Users</b> to view and reply when they grant admin inbox access.</p>
+                  </div>
+                </div>
+              ) : null}
               <div className="inbox-toolbar">
                 <div className="inbox-count"><b>{filtered.length}</b> <span>conversations</span>{inboxLive ? <span className="live-label"><i /> Live</span> : null}</div>
-                <div className="searchbox"><Search size={16} /><input aria-label="Search" placeholder="Search…" value={query} onChange={e => setQuery(e.target.value)} /></div>
+                <div className="searchbox"><Search size={16} /><input aria-label="Search conversations" placeholder="Search people or messages…" value={query} onChange={e => setQuery(e.target.value)} /></div>
               </div>
               <div className="inbox-layout">
                 <section className={"inbox-list " + (mobileChatOpen ? "mobile-hidden" : "")}>
@@ -121,7 +135,7 @@ export default function App() {
                   {inboxError ? <p className="helper-text" style={{ padding: "8px 16px", color: "#b91c1c" }}>{inboxError}</p> : null}
                   {!dashboardToken ? <p className="helper-text" style={{ padding: "12px 16px" }}>Enter dashboard token to load inbox.</p> : null}
                   {inboxLoading && contacts.length === 0 ? <div className="inbox-empty"><b>Loading conversations</b></div> : null}
-                  {!inboxLoading && !inboxError && filtered.length === 0 ? <div className="inbox-empty"><b>{contacts.length ? "No matching conversations" : "Your inbox is empty"}</b></div> : null}
+                  {!inboxLoading && !inboxError && filtered.length === 0 ? <div className="inbox-empty"><b>{contacts.length ? "No matching conversations" : (inbox.state.multiUser ? "No workspace threads yet" : "Your inbox is empty")}</b><p>{contacts.length ? "Try another search or filter." : (inbox.state.multiUser ? "Connected accounts keep private inboxes. Use Users → View & reply when access is granted." : (dashboardToken ? "New Telegram messages will appear here." : "Paste your dashboard token to load messages."))}</p></div> : null}
                   {filtered.map(c => (
                     <button type="button" className={"conversation " + (selectedId === c.id ? "selected" : "")} key={c.id} onClick={() => { setSelectedId(c.id); setMobileChatOpen(true); }}>
                       <div className={"contact-avatar " + c.color} aria-hidden="true">{c.initials}</div>

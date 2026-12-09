@@ -415,7 +415,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
           </div>
           <div className="panel settings-panel" style={{ marginTop: 16 }}>
             <div className="panel-heading"><div><h3>Telegram Business owners</h3><p>Authorized accounts shown by their Telegram names.</p></div></div>
-            <div className="permission-list">{ownerNames.map(owner => <div className="permission-row" key={owner.id}><div className="permission-copy"><b>{owner.name}</b><span>{owner.name === "Name unavailable" ? "Telegram could not provide this name" : "Authorized Telegram account"}</span></div></div>)}</div>
+            <div className="permission-list">{ownerNames.map(owner => <div className="permission-row" key={owner.id}><div className="permission-copy"><b>{owner.name}</b><span>Telegram ID {owner.id}{owner.name === "Name unavailable" ? " · Name unavailable" : ""}</span></div></div>)}</div>
             <label className="field-label" htmlFor="owner-ids">Add or edit owner accounts (Telegram IDs)</label>
             <textarea id="owner-ids" className="form-control" rows={5} style={{ maxWidth: "100%" }} value={ownerIdsText} onChange={e => setOwnerIdsText(e.target.value)} disabled={!dashboardToken || !ownersReady || ownerIdsLoading || ownerIdsSaving} placeholder={"123456789\n987654321"} />
             {ownerIdsError ? <p className="helper-text" role="alert" style={{ color: "#ffb5c0" }}>{ownerIdsError}</p> : null}

@@ -106,7 +106,7 @@ app.get("/api/agent/owner-ids", async (_req, res) => {
         });
         const data = await response.json() as { ok?: boolean; result?: { first_name?: string; last_name?: string; username?: string } };
         const name = data.ok && data.result
-          ? [data.result.first_name, data.result.last_name].filter(Boolean).join(" ").trim() || (data.result.username ? "@" + data.result.username : "Name unavailable")
+          ? (data.result.username ? "@" + data.result.username : [data.result.first_name, data.result.last_name].filter(Boolean).join(" ").trim() || "Name unavailable")
           : "Name unavailable";
         return { id, name };
       } catch { return { id, name: "Name unavailable" }; }

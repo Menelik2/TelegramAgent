@@ -90,6 +90,14 @@ describe("Workspace inbox behavior",()=>{
     expect(result.current.draft).toBe("");
     expect(notice).toHaveBeenCalledWith(expect.stringContaining("inbox copy could not be saved"));
   });
+  it("keeps the reply when the server does not confirm Telegram delivery", async () => {
+    sendOverride = async () => response({ok:true});
+    const {result} = setup(); await loaded(result);
+    act(() => result.current.setDraft("Check this"));
+    await act(async () => { await result.current.send(); });
+    expect(result.current.draft).toBe("Check this");
+    expect(notice).toHaveBeenCalledWith(expect.stringContaining("Check Telegram before retrying"));
+  });
   it("preserves a failed reply draft",async()=>{
     sendOverride=async()=>response({error:"Not authorized"},403);
     const {result}=setup();await loaded(result);act(()=>result.current.setDraft("Keep me"));

@@ -32,7 +32,7 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
   const request = useCallback(async (path: string, init: RequestInit = {}) => {
     const controller = new AbortController(); scope.controllers.add(controller);
     let timedOut = false;
-    const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, 15000);
+    const timeout = window.setTimeout(() => { timedOut = true; controller.abort(); }, init.method === "POST" ? 60000 : 15000);
     try {
       const response = await fetch(`${base}${path}`, { ...init, signal: controller.signal, headers: { ...init.headers, "x-dashboard-token": token } });
       let data: Record<string, any>;
@@ -48,6 +48,7 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
       return data;
     } catch (error) {
       if (timedOut && init.method === "DELETE") throw new Error("Cleanup confirmation timed out. Refresh the inbox to check which conversations remain.");
+      if (init.method === "POST" && (timedOut || error instanceof TypeError)) throw new Error("Reply delivery could not be confirmed. Check Telegram before retrying.");
       if (timedOut) throw new Error("Inbox request timed out. Please try again.");
       throw error;
     } finally { window.clearTimeout(timeout); scope.controllers.delete(controller); }
@@ -199,7 +200,8 @@ export function useWorkspaceInbox(token: string, base: string, active: boolean, 
         body: JSON.stringify({ text })
       });
       if (!valid()) return;
-      patch(s => ({ ...s, drafts: { ...s.drafts, [selected.id]: "" } }));
+      if (result.sent !== true) throw new Error("Reply delivery could not be confirmed. Check Telegram before retrying.");
+      patch(s => ({ ...s, drafts: s.drafts[selected.id]?.trim() === text ? { ...s.drafts, [selected.id]: "" } : s.drafts }));
       notice.current(result.stored === false ? "Telegram delivered your reply, but the inbox copy could not be saved." : "Reply sent.");
       if (latest.current.selectedId === selected.id) await loadHistory(selected.id, 0);
       await refresh();

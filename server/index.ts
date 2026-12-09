@@ -303,7 +303,11 @@ app.post("/api/agent/ai-settings/test", rateLimit({ name: "ai-model-test", limit
 app.get("/api/agent/contacts", async (req, res) => {
   try {
     if (!isProfileStoreConfigured()) return res.status(503).json({ ok: false, error: "Configure Supabase first." });
-    const contacts = await listContacts();
+    const savedContacts = await listContacts();
+    const known = new Set(savedContacts.map(contact => contact.senderId));
+    const contacts = [...savedContacts, ...[...allowlist]
+      .filter(senderId => /^\d{1,22}$/.test(senderId) && !known.has(senderId))
+      .map(senderId => ({ senderId, enabled: true }))];
     if (req.query.labels !== "1") return res.json({ ok: true, contacts });
     const ids = contacts.map(c => c.senderId);
     const live = await telegramProfileLabels(ids, { fallback: "id" });
@@ -446,6 +450,7 @@ app.post("/api/inbox/:chatId/reply", rateLimit({ name: "manual-reply", limit: 30
   const { chatId } = target;
   if (!text) return res.status(400).json({ ok: false, error: "Enter a reply." });
   if (!process.env.TELEGRAM_BOT_TOKEN) return res.status(503).json({ ok: false, error: "Telegram bot token is not configured." });
+  let deliveryStarted = false;
   try {
     const conversation = await getInboxConversation(target.connectionId, chatId);
     if (!conversation) return res.status(404).json({ ok: false, error: "Conversation not found in the live inbox." });
@@ -456,10 +461,12 @@ app.post("/api/inbox/:chatId/reply", rateLimit({ name: "manual-reply", limit: 30
       if (!(await authorizedBusinessConnection(conversation.businessConnectionId))) return res.status(403).json({ ok: false, error: "Business connection is not authorized." });
       manualPayload.business_connection_id = conversation.businessConnectionId;
     }
+    deliveryStarted = true;
     const apiResponse = await fetch("https://api.telegram.org/bot" + process.env.TELEGRAM_BOT_TOKEN + "/sendMessage", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(manualPayload) });
     const body = await apiResponse.json() as { ok?: boolean; description?: string; result?: { message_id?: number; date?: number } };
-    if (!apiResponse.ok || !body.ok) return res.status(502).json({ ok: false, error: body.description || "Telegram delivery failed." });
+    if (body.ok === false && apiResponse.status < 500) return res.status(502).json({ ok: false, error: body.description || "Telegram rejected the reply." });
+    if (!apiResponse.ok || body.ok !== true) throw new Error("Telegram delivery could not be confirmed.");
     let stored = true;
     try {
       await recordMessage({ businessConnectionId: conversation.businessConnectionId, chatId, senderId: conversation.senderId, senderName: conversation.senderName, username: conversation.username, direction: "outgoing", text, telegramMessageId: body.result?.message_id, createdAt: body.result?.date ? new Date(body.result.date * 1000).toISOString() : undefined });
@@ -469,7 +476,11 @@ app.post("/api/inbox/:chatId/reply", rateLimit({ name: "manual-reply", limit: 30
     }
     await logEvent("manual_reply_sent", "Owner sent a manual Telegram reply.", { chatId, senderId: conversation.senderId });
     return res.json({ ok: true, sent: true, stored });
-  } catch (error) { return res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Could not send reply." }); }
+  } catch (error) {
+    return res.status(503).json({ ok: false, error: deliveryStarted
+      ? "Reply delivery could not be confirmed. Check Telegram before retrying."
+      : error instanceof Error ? error.message : "Could not send reply." });
+  }
 });
 app.get("/api/activity", requireDashboardAuth, async (req, res) => {
   try {

@@ -38,6 +38,7 @@ beforeAll(async () => {
   vi.stubEnv("DASHBOARD_API_TOKEN", "test-dashboard");
   vi.stubEnv("TELEGRAM_BOT_TOKEN", "fake-token");
   vi.stubEnv("TELEGRAM_ALLOWED_GROUP_IDS", "-100");
+  vi.stubEnv("TELEGRAM_ALLOWED_USER_IDS", "48");
   db = new PGlite();
   await db.exec("create role anon; create role authenticated; create role service_role;");
   await db.exec(await readFile("supabase/migrations/20261028000000_live_inbox.sql", "utf8"));
@@ -125,11 +126,12 @@ it("labels workspace contacts from Telegram or stored workspace profiles, fallin
   await store.recordMessage({...message("direct","46"), senderId:"46", username:""});
   const plain = await (await request("/api/agent/contacts")).json();
   expect(plain.contacts[0]).not.toHaveProperty("label");
+  expect(plain.contacts).toContainEqual({senderId:"48",enabled:true});
   const response = await request("/api/agent/contacts?labels=1");
   expect(response.status).toBe(200);
   const {contacts} = await response.json();
   expect(contacts.map((c: {senderId:string;label:string|null}) => [c.senderId,c.label])).toEqual([
-    ["42","@private_handle"], ["43","@current_handle"], ["44","44"], ["45","45"], ["46","46"], ["47","@active_handle"]
+    ["42","@private_handle"], ["43","@current_handle"], ["44","44"], ["45","45"], ["46","46"], ["47","@active_handle"], ["48","48"]
   ]);
   expect(sent).toEqual([]);
 });

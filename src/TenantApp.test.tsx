@@ -147,7 +147,7 @@ describe("private user automatic reply controls",()=>{
   it("keeps confirmed activation independent of inbox refresh errors",async()=>{
     await open();inboxFailure=true;agree();fireEvent.click(toggle());
     await screen.findByText("AI on");
-    await waitFor(()=>expect(screen.getByText(/Automatic replies enabled for new messages/)).toBeTruthy());
+    await waitFor(()=>expect(screen.getByText(/Automatic replies enabled for eligible chats/)).toBeTruthy());
     expect(screen.queryByText("Inbox unavailable")).toBeNull();
   });
 });

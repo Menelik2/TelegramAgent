@@ -47,6 +47,30 @@ export async function verifyTenantConnection(owner: string, id: string): Promise
   return String(live.user.id) === owner && live.is_enabled === true && connectionCanReply(live);
 }
 
+async function enableExistingChats(owner: string): Promise<number> {
+  const connections = await tenantDb<TenantConnection[]>(`tenant_connections?owner_id=${eq(owner)}&limit=100`);
+  const allowedConnections = new Set<string>();
+  for (const connection of connections) {
+    if (await verifyTenantConnection(owner, connection.id).catch(() => false)) allowedConnections.add(connection.id);
+  }
+  let skipped = 0;
+  for (let offset = 0; offset < 10000; offset += 100) {
+    const chats = await tenantDb<Array<{ connection_id: string; chat_id: string; ai_allowed: boolean }>>(
+      `tenant_conversations?select=connection_id,chat_id,ai_allowed&owner_id=${eq(owner)}&order=connection_id.asc,chat_id.asc&limit=100&offset=${offset}`
+    );
+    for (const chat of chats) {
+      if (chat.ai_allowed) continue;
+      if (!allowedConnections.has(chat.connection_id)) { skipped++; continue; }
+      const saved = await tenantDb<boolean>("rpc/tenant_set_chat_ai", "POST", {
+        p_owner: owner, p_connection: chat.connection_id, p_chat: chat.chat_id, p_allowed: true
+      });
+      if (!saved) skipped++;
+    }
+    if (chats.length < 100) return skipped;
+  }
+  throw new Error("Chat activation exceeded the supported page limit.");
+}
+
 /** Both the Mini App and Telegram controls use the same consent and activation rules. */
 export async function saveTenantSettings(owner: string, input: { enabled?: boolean; consent?: boolean; tone?: string; language?: string }) {
   const current = await tenantAccount(owner);
@@ -90,6 +114,14 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   const accounts = await tenantDb<TenantAccount[]>("tenant_accounts?owner_id=" + eq(owner), "PATCH", patch);
   if (!accounts[0]) throw new Error("Account settings could not be saved.");
   let warning: string | undefined;
+  if (input.enabled === true && !current.enabled) {
+    try {
+      const skipped = await enableExistingChats(owner);
+      if (skipped) warning = `Automatic replies are on. ${skipped} chats could not be enabled because reply access is unavailable; check Telegram connection permissions.`;
+    } catch {
+      warning = "Automatic replies are on, but some existing chats could not be enabled. Use Allow AI for eligible chats to retry.";
+    }
+  }
   if (input.enabled === false) {
     try { await tenantDb(`tenant_jobs?owner_id=${eq(owner)}&status=in.(pending,processing)`, "PATCH", { status: "cancelled" }); }
     catch { warning = "AI drafting is paused, but queued-job cancellation could not be confirmed. Retry Pause before enabling again."; }

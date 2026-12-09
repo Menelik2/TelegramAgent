@@ -221,7 +221,7 @@ export default function TenantApp() {
       setNotice(
         result.warning ||
           (result.account.enabled
-            ? "Automatic replies enabled for new messages in AI-allowed chats."
+            ? "Automatic replies enabled for eligible chats and new messages."
             : "Automatic replies paused. Queued replies cancelled."),
       );
     });

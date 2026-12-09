@@ -584,6 +584,20 @@ describe("automatic webhook worker",()=>{
   const incoming=(id=601,owner=1)=>({update_id:id,business_message:{business_connection_id:"c"+owner,chat:{type:"private",id:42},from:{id:42},message_id:id,text:"A private incoming message"}});
   const webhook=(body:unknown,secret="webhook-secret")=>nativeFetch(base+"/api/telegram/webhook",{method:"POST",headers:{"content-type":"application/json","x-telegram-bot-api-secret-token":secret},body:JSON.stringify(body)});
   const finish=()=>Promise.all(vi.mocked(waitUntil).mock.calls.map(call=>call[0]));
+  it("enables existing chats on account activation and delivers only new messages", async () => {
+    vi.stubEnv("TENANT_WORKER_MODE","webhook");
+    await connect(1,false); await connect(2,false);
+    await db.exec("insert into tenant_conversations(owner_id,connection_id,chat_id,ai_allowed) values ('1','c1','42',false),('2','c2','42',false)");
+    const activated = await request("/automation",1,"PUT",{enabled:true,consent:true});
+    expect(activated.status).toBe(200);
+    expect((await db.query("select owner_id,ai_allowed from tenant_conversations order by owner_id")).rows).toEqual([
+      {owner_id:"1",ai_allowed:true},{owner_id:"2",ai_allowed:false}
+    ]);
+    expect(sent).toEqual([]);
+    expect((await webhook(incoming())).status).toBe(200);
+    await finish();
+    expect(sent.map(entry=>entry.text)).toEqual(["Test reply"]);
+  });
   it("automatically allows and replies to a new chat for an opted-in account", async () => {
     vi.stubEnv("TENANT_WORKER_MODE", "webhook"); await connect(1, true, false);
     expect((await webhook(incoming())).status).toBe(200);

@@ -42,3 +42,18 @@ it("opens a shared inbox for reading and returns focus to the account", async ()
   expect(screen.queryByText("Stored message")).toBeNull();
   expect(document.activeElement).toBe(sharedInbox);
 });
+
+it("opens the designated owner inbox even when the account is absent from the first page", async () => {
+  const apiRequest = vi.fn(async (path: string) => {
+    if (path.startsWith("/api/agent/tenant-users")) return Response.json({users:[],hasMore:true});
+    if (path === "/api/agent/tenant-inbox/457983864") return Response.json({conversations:[{chat_id:"77",connection_id:"c1",last_at:"2026-12-07T09:00:00Z"}]});
+    if (path === "/api/agent/tenant-inbox/457983864/messages?connection=c1&chat=77") return Response.json({messages:[{id:1,body:"Owner message",direction:"incoming",created_at:"2026-12-07T09:00:00Z"}]});
+    throw new Error("Unexpected request");
+  });
+  render(<TenantUsersPanel sharedOnly apiRequest={apiRequest} />);
+  fireEvent.click(await screen.findByRole("button",{name:"Open owner inbox"}));
+  fireEvent.click(await screen.findByRole("button",{name:/Unnamed contact/}));
+  expect(await screen.findByText("Owner message")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button",{name:"Refresh connected users"}));
+  expect(await screen.findByText("Owner message")).toBeTruthy();
+});

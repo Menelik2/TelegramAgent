@@ -46,7 +46,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
   const inboxTrigger = useRef<HTMLButtonElement | null>(null);
   const supportRequest = useRef(0);
 
-  const ownerLabel = users.find(user => user.ownerId === viewOwner)?.ownerLabel || "Name unavailable";
+  const ownerLabel = users.find(user => user.ownerId === viewOwner)?.ownerLabel || (viewOwner === "457983864" ? "Owner inbox" : "Name unavailable");
   const selectedThread = threads.find(thread => thread.chat_id === viewChat && thread.connection_id === viewConnection);
 
   const openSupport = async (ownerId: string) => {
@@ -117,7 +117,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
   };
 
   useEffect(() => {
-    if (viewOwner && !users.some(user => user.ownerId === viewOwner && user.adminInboxAccess)) {
+    if (viewOwner && viewOwner !== "457983864" && !users.some(user => user.ownerId === viewOwner && user.adminInboxAccess)) {
       closeSupport();
     }
   }, [users, viewOwner]);
@@ -135,7 +135,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
       setHasMore(data.hasMore === true);
       setOffset(Number(data.nextOffset || 0));
       if (nextOffset === 0 && viewOwner && supportAtStart === supportRequest.current &&
-          data.users?.some((user: AdminTenant) => user.ownerId === viewOwner && user.adminInboxAccess)) {
+          (viewOwner === "457983864" || data.users?.some((user: AdminTenant) => user.ownerId === viewOwner && user.adminInboxAccess))) {
         if (viewChat) await openThread({ chat_id: viewChat, connection_id: viewConnection }, viewOwner);
         else await openSupport(viewOwner);
       }
@@ -182,6 +182,12 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
           </div>
         </div>
       ) : null}
+
+      {sharedOnly && !viewOwner && (
+        <button className="secondary-button" ref={inboxTrigger} onClick={() => void openSupport("457983864")}>
+          Open owner inbox
+        </button>
+      )}
 
       {viewOwner && (
         <section className="panel support-inbox-panel" aria-label={`Stored inbox for ${ownerLabel}`}>

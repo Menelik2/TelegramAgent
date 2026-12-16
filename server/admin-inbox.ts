@@ -63,7 +63,7 @@ export function registerAdminInboxRoutes(app: express.Application): void {
       if (allowed) {
         const account = await tenantAccount(dashboardOwnerInboxId);
         if (!account.enabled || !account.consent_at) return res.status(409).json({ error: "Enable automatic replies and consent in the owner's Telegram dashboard first." });
-        if (!await verifyTenantConnection(dashboardOwnerInboxId, connection)) return res.status(403).json({ error: "Telegram reply permission is unavailable." });
+        if (!await verifyTenantConnection(dashboardOwnerInboxId, connection)) return res.status(403).json({ error: "Telegram reports reply access is disabled for this Business connection. In Telegram Settings → Business → Chatbots, select this bot and enable replies for this chat, then retry." });
       }
       const saved = await tenantDb<boolean>("rpc/tenant_set_chat_ai", "POST", {p_owner:dashboardOwnerInboxId,p_connection:connection,p_chat:chat,p_allowed:allowed});
       if (!saved) return res.status(404).json({ error: "Conversation not found." });
@@ -80,7 +80,7 @@ export function registerAdminInboxRoutes(app: express.Application): void {
     try {
       const rows = await tenantDb<unknown[]>(`tenant_conversations?owner_id=eq.${dashboardOwnerInboxId}&connection_id=eq.${encodeURIComponent(connection)}&chat_id=eq.${encodeURIComponent(chat)}&limit=1`);
       if (!rows.length) return res.status(404).json({error:"Conversation not found."});
-      if (!await verifyTenantConnection(dashboardOwnerInboxId, connection)) return res.status(403).json({error:"Telegram reply permission is unavailable."});
+      if (!await verifyTenantConnection(dashboardOwnerInboxId, connection)) return res.status(403).json({error:"Telegram reports reply access is disabled for this Business connection. In Telegram Settings → Business → Chatbots, select this bot and enable replies for this chat, then retry."});
       if (!await tenantBudget(dashboardOwnerInboxId)) return res.status(429).json({error:"Daily reply budget reached."});
       deliveryStarted = true;
       const result = await telegramCall<{message_id:number}>("sendMessage",{business_connection_id:connection,chat_id:chat,text});

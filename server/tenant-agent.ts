@@ -32,7 +32,11 @@ export async function telegramCall<T>(method: string, payload: unknown): Promise
   }
 }
 function connectionCanReply(connection: BusinessConnection): boolean {
-  return connection.rights ? connection.rights.can_reply === true : connection.can_reply === true;
+  // Newer Telegram responses may include rights without a can_reply field while
+  // still supplying the legacy top-level permission. An explicit false wins.
+  return typeof connection.rights?.can_reply === "boolean"
+    ? connection.rights.can_reply
+    : connection.can_reply === true;
 }
 async function syncConnection(id: string): Promise<BusinessConnection> {
   const connection = await telegramCall<BusinessConnection>("getBusinessConnection", { business_connection_id: id });

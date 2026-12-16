@@ -30,6 +30,7 @@ let delayGate:Promise<void>|undefined;
 let missingResource="";
 let failQueueLookup = false;
 let legacyRights = false;
+let partialRights = false;
 let geminiStatus = 200;
 let sent:Record<string,unknown>[]=[], revoked=false, readOnly=false, brokenStorage=false;
 let brokenAccountWrites=false, brokenJobWrites=false, brokenConnectionWrites=false, brokenMessageWrites=false;
@@ -149,7 +150,7 @@ beforeAll(async()=>{
       return json({ok:false},400);
     }
     if(url.pathname.endsWith("getBusinessConnection")&&unavailableConnections.has(payload.business_connection_id))return json({ok:false},400);
-    if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,...(legacyRights ? {can_reply:!revoked&&!readOnly} : {rights:{can_reply:!revoked&&!readOnly}})}});
+    if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,...(legacyRights ? {can_reply:!revoked&&!readOnly,...(partialRights ? {rights:{}} : {})} : {rights:{can_reply:!revoked&&!readOnly}})}});
     if(url.pathname.endsWith("answerCallbackQuery")) return json({ok:true,result:true});
     if(url.pathname.endsWith("sendMessage")){
       sent.push(payload); if (loseDeliveryResponse) throw new Error("Lost response"); return json({ok:true,result:{message_id:101}});
@@ -160,7 +161,7 @@ beforeAll(async()=>{
 },30000);
 beforeEach(async()=>{
   await db.exec("truncate tenant_accounts,tenant_connections,tenant_conversations,tenant_messages,tenant_jobs,tenant_daily_usage,tenant_control_updates cascade");
-  legacyRights=false;geminiStatus=200;failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
+  partialRights=false;legacyRights=false;geminiStatus=200;failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
   vi.stubEnv("TENANT_DAILY_REPLY_LIMIT", "100");
   loseDeliveryResponse=false;sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
   unavailableConnections.clear();vi.mocked(isAiConfigured).mockReturnValue(true);vi.stubEnv("CRON_SECRET","x".repeat(40));vi.stubEnv("APP_BASE_URL","https://app.test");vi.stubEnv("VERCEL_URL","");
@@ -646,6 +647,17 @@ describe("automatic webhook worker",()=>{
     expect((await request("/inbox/ai",1,"PUT",{connection:"c1",chat:"42",allowed:false})).status).toBe(200);
     await webhook(incoming(602)); await finish();
     expect(sent).toHaveLength(1);
+  });
+  it("recognizes a legacy reply permission when Telegram returns an incomplete rights object", async () => {
+    await connect(457983864);
+    vi.stubEnv("DASHBOARD_API_TOKEN","test-dashboard");
+    legacyRights=true; partialRights=true;
+    const response = await nativeFetch(base + "/api/agent/tenant-inbox/457983864/reply", {
+      method:"POST", headers:{"content-type":"application/json","x-dashboard-token":"test-dashboard"},
+      body:JSON.stringify({connection:"c457983864",chat:"42",text:"Hello"})
+    });
+    expect(response.status).toBe(200);
+    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c457983864",chat_id:"42",text:"Hello"})]);
   });
   it("keeps ingesting when the contact-label migration is missing", async () => {
     await connect(1);

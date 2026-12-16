@@ -50,10 +50,9 @@ it("opens the designated owner inbox even when the account is absent from the fi
     if (path === "/api/agent/tenant-inbox/457983864/messages?connection=c1&chat=77") return Response.json({messages:[{id:1,body:"Owner message",direction:"incoming",created_at:"2026-12-07T09:00:00Z"}]});
     throw new Error("Unexpected request");
   });
-  render(<TenantUsersPanel sharedOnly apiRequest={apiRequest} />);
-  fireEvent.click(await screen.findByRole("button",{name:"Open owner inbox"}));
+  render(<TenantUsersPanel ownerOnly apiRequest={apiRequest} />);
   fireEvent.click(await screen.findByRole("button",{name:/Unnamed contact/}));
   expect(await screen.findByText("Owner message")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button",{name:"Refresh connected users"}));
+  fireEvent.click(screen.getByRole("button",{name:"Refresh"}));
   expect(await screen.findByText("Owner message")).toBeTruthy();
 });

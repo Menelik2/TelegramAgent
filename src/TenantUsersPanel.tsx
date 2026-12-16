@@ -28,7 +28,7 @@ type AdminTenant = {
   readyConnections: number;
 };
 
-function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boolean; apiRequest: (path: string, init?: RequestInit) => Promise<Response> }) {
+function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }: { sharedOnly?: boolean; ownerOnly?: boolean; apiRequest: (path: string, init?: RequestInit) => Promise<Response> }) {
   const [users, setUsers] = useState<AdminTenant[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -147,12 +147,13 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
   };
 
   useEffect(() => {
-    void load();
+    if (ownerOnly) void openSupport("457983864");
+    else void load();
   }, []);
 
   return (
     <div className="tenant-users-page">
-      <div className="page-heading">
+      {!ownerOnly && <div className="page-heading">
         <div>
           <div className="eyebrow">Administrator</div>
           <h1>{sharedOnly ? "Shared inboxes" : "Connected users"}</h1>
@@ -161,7 +162,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
         <button className="secondary-button" onClick={() => void load(0)} disabled={loading} aria-label="Refresh connected users">
           {loading ? "Loading…" : "Refresh"}
         </button>
-      </div>
+      </div>}
 
       {!enabled ? (
         <div className="notice-card" role="status">
@@ -183,12 +184,6 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
         </div>
       ) : null}
 
-      {sharedOnly && !viewOwner && (
-        <button className="secondary-button" ref={inboxTrigger} onClick={() => void openSupport("457983864")}>
-          Open owner inbox
-        </button>
-      )}
-
       {viewOwner && (
         <section className="panel support-inbox-panel" aria-label={`Stored inbox for ${ownerLabel}`}>
           <header className="support-inbox-header">
@@ -197,9 +192,9 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
               <p>{ownerLabel}</p>
             </div>
             <span className="support-read-only"><LockKeyhole size={14} aria-hidden /> Read-only · Access logged</span>
-            <button className="secondary-button compact" onClick={closeSupport}>
-              <ArrowLeft size={15} aria-hidden /> Back to accounts
-            </button>
+            {ownerOnly
+              ? <button className="secondary-button compact" onClick={() => viewChat ? void openThread({chat_id:viewChat, connection_id:viewConnection}) : void openSupport("457983864")}>Refresh</button>
+              : <button className="secondary-button compact" onClick={closeSupport}><ArrowLeft size={15} aria-hidden /> Back to accounts</button>}
           </header>
           <div className="support-inbox-layout" data-thread-open={Boolean(viewChat)}>
             <nav className="support-threads" aria-label="Conversations">
@@ -264,10 +259,10 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
         </section>
       )}
 
-      <div className="panel tenant-users-list">
+      {!ownerOnly && <div className="panel tenant-users-list">
         <div className="section-head" style={{ padding: "16px 16px 0" }}>
           <h3>
-            {sharedOnly ? "Accounts with inbox access" : "Registered accounts"} ({users.length}
+            {sharedOnly ? "Accounts with inbox access" : "Registered accounts"} ({sharedOnly ? users.filter(user => user.ownerId !== "457983864").length : users.length}
             {hasMore ? "+" : ""})
           </h3>
           <span className="helper-text" style={{ margin: 0 }}>
@@ -275,14 +270,14 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
           </span>
         </div>
 
-        {!loading && !users.length && !error ? (
+        {!loading && !(sharedOnly ? users.filter(user => user.ownerId !== "457983864").length : users.length) && !error ? (
           <div className="empty-state">
             <b>{sharedOnly ? "No shared inboxes yet" : "No accounts yet"}</b>
             <p>{sharedOnly ? "Accounts appear here when their owners allow administrator access in their dashboard settings." : "When multi-user accounts connect through the bot, they appear here."}</p>
           </div>
         ) : null}
 
-        {users.map((user) => (
+        {users.filter(user => !sharedOnly || user.ownerId !== "457983864").map((user) => (
           <div className="tenant-user-row" key={user.ownerId}>
             <div className="tenant-user-avatar" aria-hidden>
               <Users size={18} />
@@ -324,7 +319,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false }: { sharedOnly?: boo
             </button>
           </div>
         ) : null}
-      </div>
+      </div>}
     </div>
   );
 }

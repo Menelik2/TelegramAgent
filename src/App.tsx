@@ -198,7 +198,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
   const inbox = useWorkspaceInbox(dashboardToken, apiBase, page === "Inbox" && (inboxChoice === "workspace" || !status?.multiUser), flash);
   const showInboxThread = Boolean(mobileThreadId && inbox.selected?.id === mobileThreadId);
   const multiUserInbox = status?.multiUser ?? inbox.state.multiUser;
-  const showSharedInbox = multiUserInbox && inboxChoice !== "workspace";
+  const showSharedInbox = multiUserInbox && inboxChoice === "shared";
   const loadStatus = async () => {
     const seq = ++statusRequest.current;
     const controller = new AbortController();
@@ -454,10 +454,10 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
           {dashboardToken && multiUserInbox && (
             <div className="inbox-toolbar" role="group" aria-label="Inbox source">
               <button className="secondary-button compact" aria-pressed={showSharedInbox} onClick={() => setInboxChoice("shared")}>Shared inboxes</button>
-              <button className="secondary-button compact" aria-pressed={!showSharedInbox} onClick={() => setInboxChoice("workspace")}>Workspace inbox</button>
+              <button className="secondary-button compact" aria-pressed={!showSharedInbox} onClick={() => setInboxChoice(null)}>Owner inbox</button>
             </div>
           )}
-          {showSharedInbox && dashboardToken ? <TenantUsersPanel sharedOnly apiRequest={apiRequest} /> : <>
+          {multiUserInbox && dashboardToken ? (showSharedInbox ? <TenantUsersPanel key="shared" sharedOnly apiRequest={apiRequest} /> : <TenantUsersPanel key="owner" ownerOnly apiRequest={apiRequest} />) : <>
           <WorkspaceInboxHeader refresh={inbox.refresh} clear={inbox.clear} loading={inbox.state.loading} cleaning={inbox.state.cleaning}
             canRefresh={Boolean(dashboardToken) && !inbox.state.loading && !inbox.state.cleaning}
             canClear={Boolean(dashboardToken) && !inbox.state.cleaning && !inbox.state.sending && !inbox.state.permissionPending.length} />

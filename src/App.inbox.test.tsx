@@ -35,12 +35,15 @@ describe("Workspace / Inbox controls",()=>{
       if (url.pathname === "/api/status") return json({ok:true, multiUser:true, automationEnabled:false});
       if (url.pathname === "/api/agent/tenant-users" && url.searchParams.get("shared") === "1")
         return json({ users:[{ ownerId:"123", ownerLabel:"@business_owner", adminInboxAccess:true, connections:1, readyConnections:1 }] });
+      if (url.pathname === "/api/agent/tenant-inbox/457983864") return json({conversations:[{connection_id:"owner",chat_id:"999",contact_label:"@owner_contact",last_at:"2026-12-01"}]});
       if (url.pathname === "/api/agent/tenant-inbox/123") return json({conversations:[{connection_id:"c1",chat_id:"456",contact_label:"@contact_name",last_at:"2026-12-01"}]});
       if (url.pathname === "/api/agent/tenant-inbox/123/messages") return json({messages:[{id:1,body:sharedText,direction:"incoming",created_at:"2026-12-01"}]});
       return workspaceFetch(input, init);
     });
     render(<App/>);
     fireEvent.click(screen.getByRole("button", {name:"Inbox"}));
+    await screen.findByRole("button", {name:/@owner_contact/});
+    fireEvent.click(screen.getByRole("button", {name:"Shared inboxes"}));
     fireEvent.click(await screen.findByRole("button", {name:"View inbox"}));
     fireEvent.click(await screen.findByRole("button", {name:/@contact_name/}));
     await screen.findByText("Shared message");
@@ -50,8 +53,8 @@ describe("Workspace / Inbox controls",()=>{
     sharedText = "Updated shared message";
     fireEvent.click(screen.getByRole("button", {name:"Refresh connected users"}));
     await screen.findByText("Updated shared message");
-    fireEvent.click(screen.getByRole("button", {name:"Workspace inbox"}));
-    await screen.findByText("Hello Alex");
+    fireEvent.click(screen.getByRole("button", {name:"Owner inbox"}));
+    await screen.findByRole("button", {name:/@owner_contact/});
     expect(screen.queryByText("Shared message")).toBeNull();
   });
   it("navigates, refreshes the open conversation and sends a reply without blanking the thread",async()=>{

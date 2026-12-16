@@ -36,12 +36,16 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
   const [hasMore, setHasMore] = useState(false);
   const [enabled, setEnabled] = useState(true);
   const [viewOwner, setViewOwner] = useState("");
-  const [threads, setThreads] = useState<Array<{ connection_id: string; chat_id: string; last_at: string; contact_label?: string | null }>>([]);
+  const [threads, setThreads] = useState<Array<{ connection_id: string; chat_id: string; last_at: string; contact_label?: string | null; ai_allowed?: boolean | null }>>([]);
   const [viewChat, setViewChat] = useState("");
   const [viewConnection, setViewConnection] = useState("");
   const [supportMessages, setSupportMessages] = useState<Array<{ id: number; body: string; direction: string; created_at: string }>>([]);
   const [supportError, setSupportError] = useState("");
   const [supportLoading, setSupportLoading] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [ownerBusy, setOwnerBusy] = useState(false);
+  const [ownerNotice, setOwnerNotice] = useState("");
+  const ownerPending = useRef(false);
   const inboxHeading = useRef<HTMLHeadingElement>(null);
   const inboxTrigger = useRef<HTMLButtonElement | null>(null);
   const supportRequest = useRef(0);
@@ -103,6 +107,38 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
   useEffect(() => {
     if (viewOwner) inboxHeading.current?.focus();
   }, [viewOwner]);
+
+  const changeOwner = async (action: "reply" | "ai") => {
+    if (!selectedThread || ownerPending.current || supportLoading) return;
+    const thread = selectedThread;
+    const key = thread.connection_id + "~" + thread.chat_id;
+    const text = (drafts[key] || "").trim();
+    if (action === "reply" && !text) return;
+    ownerPending.current = true;
+    setOwnerBusy(true);
+    setOwnerNotice("");
+    try {
+      const allowed = !thread.ai_allowed;
+      const response = await apiRequest("/api/agent/tenant-inbox/457983864/" + action, {
+        method: action === "reply" ? "POST" : "PUT", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({connection:thread.connection_id,chat:thread.chat_id,...(action === "reply" ? {text} : {allowed})})
+      });
+      const result = await readJson(response);
+      if (!response.ok) throw new Error(result.error || "Request failed.");
+      if (action === "reply") {
+        if (result.sent !== true) throw new Error("Delivery could not be confirmed. Check Telegram before retrying.");
+        setDrafts(current => current[key]?.trim() === text ? {...current,[key]:""} : current);
+        setOwnerNotice(result.stored === false ? "Reply sent, but its stored copy could not be saved." : "Reply sent.");
+        await openThread(thread, "457983864");
+      } else {
+        if (result.allowed !== allowed || result.chat !== thread.chat_id || result.connection !== thread.connection_id) throw new Error("The setting could not be confirmed. Refresh the inbox.");
+        setThreads(current => current.map(item => item.chat_id === thread.chat_id && item.connection_id === thread.connection_id ? {...item,ai_allowed:allowed} : item));
+        setOwnerNotice(allowed ? "Automatic replies enabled for this chat." : "Automatic replies paused for this chat.");
+      }
+    } catch (cause) {
+      setOwnerNotice(cause instanceof Error ? cause.message : "Request failed.");
+    } finally { ownerPending.current = false; setOwnerBusy(false); }
+  };
 
   const closeSupport = () => {
     inboxTrigger.current?.focus();
@@ -191,7 +227,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
               <h2 tabIndex={-1} ref={inboxHeading}>Stored inbox</h2>
               <p>{ownerLabel}</p>
             </div>
-            <span className="support-read-only"><LockKeyhole size={14} aria-hidden /> Read-only · Access logged</span>
+            {!ownerOnly && <span className="support-read-only"><LockKeyhole size={14} aria-hidden /> Read-only · Access logged</span>}
             {ownerOnly
               ? <button className="secondary-button compact" onClick={() => viewChat ? void openThread({chat_id:viewChat, connection_id:viewConnection}) : void openSupport("457983864")}>Refresh</button>
               : <button className="secondary-button compact" onClick={closeSupport}><ArrowLeft size={15} aria-hidden /> Back to accounts</button>}
@@ -203,7 +239,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
                 const selected = viewChat === thread.chat_id && viewConnection === thread.connection_id;
                 return (
                   <button className="support-thread" aria-current={selected || undefined}
-                    key={thread.connection_id + "~" + thread.chat_id} onClick={() => void openThread(thread)}>
+                    key={thread.connection_id + "~" + thread.chat_id} disabled={ownerBusy} onClick={() => void openThread(thread)}>
                     <MessageSquare size={16} aria-hidden />
                     <span><b>{thread.contact_label || "Unnamed contact"}</b><small>{new Date(thread.last_at).toLocaleDateString()}</small></span>
                   </button>
@@ -225,6 +261,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
                     setSupportLoading(false);
                   }}><ArrowLeft size={15} aria-hidden /> Conversations</button>
                   <h3>{selectedThread?.contact_label || "Unnamed contact"}</h3>
+                  {ownerOnly && <button className="secondary-button compact" disabled={ownerBusy || supportLoading || selectedThread?.ai_allowed == null} onClick={() => void changeOwner("ai")}>{selectedThread?.ai_allowed ? "Pause AI" : "Allow AI"}</button>}
                 </div>
               )}
               {supportLoading ? (
@@ -254,6 +291,14 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
                   <p>{viewChat ? "No stored messages in this conversation." : threads.length ? "Select a conversation to read its stored messages." : "Stored messages will appear here when available."}</p>
                 </div>
               )}
+              {ownerOnly && viewChat && <>
+                {ownerNotice && <p role="status">{ownerNotice}</p>}
+                <form onSubmit={event => { event.preventDefault(); void changeOwner("reply"); }}>
+                  <label htmlFor="owner-inbox-reply">Manual reply</label>
+                  <textarea id="owner-inbox-reply" className="form-control" maxLength={4096} disabled={ownerBusy} value={drafts[viewConnection + "~" + viewChat] || ""} onChange={event => setDrafts(current => ({...current,[viewConnection + "~" + viewChat]:event.target.value}))} />
+                  <button type="submit" disabled={ownerBusy || supportLoading || !(drafts[viewConnection + "~" + viewChat] || "").trim()}>{ownerBusy ? "Saving…" : "Send reply"}</button>
+                </form>
+              </>}
             </div>
           </div>
         </section>

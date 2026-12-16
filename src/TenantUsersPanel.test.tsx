@@ -56,3 +56,23 @@ it("opens the designated owner inbox even when the account is absent from the fi
   fireEvent.click(screen.getByRole("button",{name:"Refresh"}));
   expect(await screen.findByText("Owner message")).toBeTruthy();
 });
+
+it("sends replies and changes AI only in the owner inbox", async () => {
+  const apiRequest = vi.fn(async (path:string, init?:RequestInit) => {
+    if (path === "/api/agent/tenant-inbox/457983864") return Response.json({conversations:[{chat_id:"77",connection_id:"c1",last_at:"2026-12-07",ai_allowed:true}]});
+    if (path.includes("/messages?")) return Response.json({messages:[]});
+    if (path.endsWith("/reply")) return Response.json({ok:true,sent:true,stored:true});
+    if (path.endsWith("/ai")) return Response.json({ok:true,connection:"c1",chat:"77",allowed:JSON.parse(String(init?.body)).allowed});
+    throw new Error("Unexpected request");
+  });
+  render(<TenantUsersPanel ownerOnly apiRequest={apiRequest}/>);
+  fireEvent.click(await screen.findByRole("button",{name:/Unnamed contact/}));
+  const input = await screen.findByLabelText("Manual reply");
+  fireEvent.change(input,{target:{value:"Hello"}});
+  fireEvent.click(screen.getByRole("button",{name:"Send reply"}));
+  await screen.findByText("Reply sent.");
+  expect((input as HTMLTextAreaElement).value).toBe("");
+  fireEvent.click(screen.getByRole("button",{name:"Pause AI"}));
+  await screen.findByRole("button",{name:"Allow AI"});
+  expect(apiRequest).toHaveBeenCalledWith("/api/agent/tenant-inbox/457983864/ai", expect.objectContaining({method:"PUT"}));
+});

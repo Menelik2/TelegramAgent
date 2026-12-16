@@ -403,6 +403,21 @@ describe("multi-user account boundary",()=>{
     expect((await nativeFetch(base + "/api/agent/tenant-inbox/2", {headers})).status).toBe(403);
     expect((await nativeFetch(base + "/api/agent/tenant-inbox/457983864")).status).toBe(401);
   });
+  it("allows dashboard-token writes only to the designated owner's verified conversations", async () => {
+    vi.stubEnv("DASHBOARD_API_TOKEN","test-dashboard");
+    await connect(457983864); await connect(2);
+    const headers = {"x-dashboard-token":"test-dashboard","content-type":"application/json"};
+    const call = (owner:string, action:string, method:string, body:unknown) => nativeFetch(base+`/api/agent/tenant-inbox/${owner}/${action}`, {method, headers, body:JSON.stringify(body)});
+    const target = {connection:"c457983864",chat:"42"};
+    expect((await call("2","reply","POST",{...target,text:"No"})).status).toBe(403);
+    expect((await call("457983864","reply","POST",{...target,text:"Hello owner"})).status).toBe(200);
+    expect(sent).toEqual([expect.objectContaining({business_connection_id:"c457983864",chat_id:"42",text:"Hello owner"})]);
+    expect((await call("457983864","ai","PUT",{...target,allowed:false})).status).toBe(200);
+    expect((await call("457983864","ai","PUT",{...target,allowed:true})).status).toBe(200);
+    revoked=true;
+    expect((await call("457983864","reply","POST",{...target,text:"Blocked"})).status).toBe(403);
+    expect(sent).toHaveLength(1);
+  });
   it("keeps old uncertain jobs visible even after many newer messages",async()=>{
     await connect(1);await ingest(1,"1");await db.exec("update tenant_jobs set status='uncertain' where update_id='1'");
     for(let n=2;n<25;n++)await ingest(1,String(n));

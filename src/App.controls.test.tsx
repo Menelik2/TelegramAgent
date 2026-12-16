@@ -173,7 +173,31 @@ it("opens the workspace inbox from a multi-user Overview", async () => {
   await screen.findByText("Personal drafts");
   expect(screen.queryByRole("button", {name:"Pause"})).toBeNull();
   expect(screen.getByRole("button", {name:"View connected users"})).toBeTruthy();
-  click("Open workspace inbox");
-  await screen.findByRole("heading", {name:"Workspace inbox"});
-  expect(request.mock.calls.some(([url]) => url === "/api/inbox")).toBe(true);
+  click("Open owner inbox");
+  await screen.findByRole("heading", {name:"Stored inbox"});
+  expect(request.mock.calls.some(([url]) => url === "/api/agent/tenant-inbox/457983864")).toBe(true);
+});
+
+it("explains fallback availability and saves the selected setting", async () => {
+  sessionStorage.setItem("dashboardApiToken","valid");
+  let saved: Record<string,unknown> | undefined;
+  vi.stubGlobal("fetch",vi.fn(async (url:string, init?:RequestInit) => {
+    if (url === "/api/agent/ai-settings" && init?.method === "PUT") {
+      saved = JSON.parse(String(init.body));
+      return Response.json({ok:true,settings:saved});
+    }
+    if (url === "/api/agent/ai-settings") return Response.json({
+      settings:{provider:"gemini",model:"gemini-3.5-flash-lite",fallbackEnabled:false},
+      providers:[{id:"gemini",label:"Google Gemini",configured:true,models:["gemini-3.5-flash-lite"]},{id:"openai",label:"OpenAI",configured:true,models:["gpt-4o-mini","gpt-4o"]}]
+    });
+    return Response.json({automationEnabled:false});
+  }));
+  render(<App />);
+  click("Settings");
+  const fallback = await screen.findByRole<HTMLInputElement>("checkbox",{name:/Automatic provider fallback/});
+  await waitFor(() => expect(fallback.disabled).toBe(false));
+  fireEvent.click(fallback);
+  click("Save AI settings");
+  await screen.findByText("AI provider settings saved.");
+  expect(saved).toMatchObject({provider:"gemini",fallbackEnabled:true});
 });

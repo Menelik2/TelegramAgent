@@ -391,7 +391,7 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
               <button type="button" className="secondary-button compact" onClick={toggleAutomation} disabled={!dashboardToken || automationBusy || automation === null}>{automation ? "Pause" : "Start"}</button></div>}
             <div className="toggle-row"><div><b>Last workspace activity</b><p>{activity && Number.isFinite(activity.getTime())
               ? <time dateTime={activity.toISOString()}>{activity.toLocaleString()}</time> : reported ? "No timestamp available" : missingStatus}</p></div>
-              <button type="button" className="secondary-button compact" disabled={!dashboardToken} onClick={() => { setInboxChoice("workspace"); setMobileThreadId(""); setPage("Inbox"); }}>Open workspace inbox</button></div>
+              <button type="button" className="secondary-button compact" disabled={!dashboardToken} onClick={() => { setInboxChoice(status?.multiUser ? null : "workspace"); setMobileThreadId(""); setPage("Inbox"); }}>{status?.multiUser ? "Open owner inbox" : "Open workspace inbox"}</button></div>
           </section>
         </div>
         : page === "Automation" ? <div>
@@ -435,8 +435,8 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
               {(aiProviders.find(p => p.id === aiProvider)?.models || (aiProvider === "openai" ? ["gpt-4o-mini","gpt-4o"] : ["gemini-3.5-flash-lite"])).map(model => <option key={model} value={model}>{model}</option>)}
             </select>
             <label className="toggle-row provider-fallback" style={{ marginTop: 12 }}>
-              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError) || (!aiFallbackEnabled && !aiProviders.some(p => p.id !== aiProvider && p.configured))} onChange={e => setAiFallbackEnabled(e.target.checked)} />
-              <span><b>Automatic provider fallback</b><small>Use another configured provider during a temporary outage or quota limit.</small></span>
+              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError) || (!aiFallbackEnabled && aiProvider !== "openai" && !aiProviders.some(p => p.id !== aiProvider && p.configured))} onChange={e => setAiFallbackEnabled(e.target.checked)} />
+              <span><b>Automatic provider fallback</b><small>Use another configured provider during a temporary outage or quota limit.{aiProvider === "openai" ? " If Gemini is unavailable, another OpenAI model may be tried." : !aiProviders.some(p => p.id === "openai" && p.configured) ? " Configure OPENAI_API_KEY on the server to enable fallback." : ""}</small></span>
             </label>
             <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>
               <button type="button" className="secondary-button compact" disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onClick={() => void runModelAction(false)}>Save AI settings</button>

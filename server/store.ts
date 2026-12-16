@@ -338,11 +338,12 @@ const DEFAULT_AI_SETTINGS: AiRuntimeSettings = {
   fallbackEnabled: false
 };
 
-export async function getAiRuntimeSettings(): Promise<AiRuntimeSettings> {
+export async function getAiRuntimeSettings(options: { strict?: boolean } = {}): Promise<AiRuntimeSettings> {
   if (!isPersistentStoreConfigured()) return DEFAULT_AI_SETTINGS;
   try {
     const response = await supabaseRequest("agent_ai_settings?select=provider,model,fallback_enabled,updated_at&id=eq.1&limit=1", { signal: operationSignal(15000) });
     if (!response.ok) {
+      if (options.strict) throw new Error("Could not load saved AI settings. Check the Supabase settings table and try again.");
       return {
         ...DEFAULT_AI_SETTINGS,
         provider: (process.env.AI_PROVIDER || "").trim().toLowerCase() === "openai" ? "openai" : "gemini",
@@ -372,7 +373,8 @@ export async function getAiRuntimeSettings(): Promise<AiRuntimeSettings> {
       fallbackEnabled: row.fallback_enabled === true,
       updatedAt: row.updated_at ? String(row.updated_at) : undefined
     };
-  } catch {
+  } catch (error) {
+    if (options.strict) throw error;
     return DEFAULT_AI_SETTINGS;
   }
 }

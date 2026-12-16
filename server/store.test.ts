@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { conversationId, parseConversationId, claimUpdate, isPersistentStoreConfigured, listEvents, recordEvent } from "./store.js";
 
 describe("agent store", () => {
@@ -32,4 +32,16 @@ describe("agent store", () => {
     const events = await listEvents(10);
     expect(events.some(event => event.kind === "test_event" && event.detail === "Unit test event")).toBe(true);
   });
+  it("reports unreadable saved AI settings to the dashboard", async () => {
+    vi.stubEnv("SUPABASE_URL", "https://storage.test");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "test-key");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("unavailable", {status:503})));
+    try {
+      vi.resetModules();
+      const {getAiRuntimeSettings} = await import("./store.js");
+      await expect(getAiRuntimeSettings({strict:true})).rejects.toThrow(/Could not load saved AI settings/);
+      expect((await getAiRuntimeSettings()).provider).toBeTruthy();
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
 });

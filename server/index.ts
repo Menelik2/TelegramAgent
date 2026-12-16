@@ -249,7 +249,7 @@ function isAiProvider(value: unknown): value is AiProvider {
 
 app.get("/api/agent/ai-settings", requireDashboardAuth, async (_req, res) => {
   try {
-    const settings = await getAiRuntimeSettings();
+    const settings = await getAiRuntimeSettings({ strict: true });
     return res.json({
       ok: true, settings,
       providers: [

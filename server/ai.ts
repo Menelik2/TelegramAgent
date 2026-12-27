@@ -258,16 +258,8 @@ export async function generateReply(input: {
       }
     }
 
-    // If only an OpenAI key is available, try the other standard OpenAI model.
-    if (provider === "openai") {
-      const fallbackModel = model === "gpt-6-luna" ? "gpt-4o" : "gpt-6-luna";
-      try {
-        return await runProvider("openai", input, fallbackModel, overrideSettings?.apiKey);
-      } catch (fallbackError) {
-        throw new Error("Selected AI model and automatic fallback both failed. " +
-          (fallbackError instanceof Error ? fallbackError.message : "Fallback model unavailable."));
-      }
-    }
+    // Do not silently switch to a more expensive model after an OpenAI failure.
+    // Preserve the selected model and surface the error for owner handling.
 
     throw primaryError;
   }

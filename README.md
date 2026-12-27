@@ -246,3 +246,12 @@ clearing database copies.
 The app does not validate a new personal key against Google when it is saved;
 the first reply can still fail if the key is revoked, has no quota, or cannot
 access the selected model. Monitor the user's reply-job status.
+
+
+## OpenAI API cost monitoring
+
+The server defaults to `gpt-4o-mini` when OpenAI is selected and no model is explicitly configured. You can select `gpt-4o` in the existing AI settings when a message genuinely needs the stronger model. Keep the API key on the server only (`OPENAI_API_KEY`); never expose it through a `VITE_*` variable or commit a real key.
+
+For token-level usage telemetry, apply `supabase/migrations/20261227000000_openai_usage_telemetry.sql` in the Supabase SQL Editor and set `OPENAI_USAGE_LOGGING_ENABLED=true`. The server records model, input/output token counts and an estimated cost in `agent_ai_usage`; it does not store message text, replies, Telegram IDs or API keys. Telemetry is best-effort and will not block a Telegram reply if the usage table is unavailable. Cost estimates use the model rates documented in `server/ai-usage.ts` and should be treated as estimates if OpenAI pricing changes.
+
+Set a project budget and usage alerts in the OpenAI Platform as the authoritative spending control. Database telemetry is for application-level visibility, not a hard billing cap. Existing Gemini support and saved AI provider settings remain available.

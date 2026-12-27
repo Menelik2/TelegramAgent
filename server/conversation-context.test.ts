@@ -9,7 +9,7 @@ describe("buildRecentConversationContext", () => {
       { updateId: "3", direction: "incoming" as const, senderName: "Mimi", text: "Can we meet today?" },
       { updateId: "2", direction: "outgoing" as const, text: "Hello." }
     ];
-    expect(buildRecentConversationContext(history)).toBe(
+    expect(buildRecentConversationContext(history, { limit: 2 })).toBe(
       "Me: Today is fully booked.\nMimi: What about tomorrow?"
     );
   });
@@ -28,7 +28,7 @@ describe("buildRecentConversationContext", () => {
       updateId: String(index),
       direction: "incoming" as const,
       senderName: "Contact",
-      text: "message " + index + " " + "x".repeat(3000)
+      text: "message " + (29 - index) + " " + "x".repeat(3000)
     }));
     const context = buildRecentConversationContext(history, {
       limit: 3,

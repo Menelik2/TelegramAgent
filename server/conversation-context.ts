@@ -23,7 +23,7 @@ export function buildConversationContext(
   let previousKey = "";
 
   for (const message of ordered) {
-    if (since && message.direction === "outgoing" && Date.parse(message.created_at) < since) continue;
+    if (message.direction === "outgoing" && (!since || Date.parse(message.created_at) < since)) continue;
     const author = message.direction === "incoming"
       ? contactName
       : message.ai_generated ? "Agent" : "Owner writing example";

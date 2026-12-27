@@ -106,7 +106,7 @@ In Vercel, open **Project → Settings → Environment Variables**. Add the foll
 
 Do **not** run any older multi-user schema files. The five files above are the only migrations required by the current single-owner implementation.
 
-The newest migrations add persistent automation and AI provider/model settings. The AI settings table stores only the selected provider, model, and fallback toggle; API keys remain in Vercel server-side environment variables. The dashboard supports Gemini (`gemini-2.5-flash-lite`, `gemini-2.5-flash`) and OpenAI (`gpt-4o-mini`, `gpt-4o`) when the matching server-side key is configured. The backend intentionally fails safely when required production persistence is unavailable. Do not enable automation until all migrations have been applied successfully.
+The newest migrations add persistent automation and AI provider/model settings. The AI settings table stores only the selected provider, model, and fallback toggle; API keys remain in Vercel server-side environment variables. The dashboard supports Gemini (`gemini-2.5-flash-lite`, `gemini-2.5-flash`) and OpenAI (`gpt-6-luna`, `gpt-6-luna`) when the matching server-side key is configured. The backend intentionally fails safely when required production persistence is unavailable. Do not enable automation until all migrations have been applied successfully.
 
 ### 4. Deploy and verify the app
 
@@ -250,7 +250,7 @@ access the selected model. Monitor the user's reply-job status.
 
 ## OpenAI API cost monitoring
 
-The server defaults to `gpt-4o-mini` when OpenAI is selected and no model is explicitly configured. You can select `gpt-4o` in the existing AI settings when a message genuinely needs the stronger model. Keep the API key on the server only (`OPENAI_API_KEY`); never expose it through a `VITE_*` variable or commit a real key.
+The server defaults to `gpt-6-luna`, OpenAI's efficient model for focused, high-volume tasks. The existing AI settings can still select `gpt-4o-mini` or `gpt-4o` if required, although those models are deprecated in the current catalog. Keep the API key on the server only (`OPENAI_API_KEY`); never expose it through a `VITE_*` variable or commit a real key.
 
 For token-level usage telemetry, apply `supabase/migrations/20261227000000_openai_usage_telemetry.sql` in the Supabase SQL Editor and set `OPENAI_USAGE_LOGGING_ENABLED=true`. The server records model, input/output token counts and an estimated cost in `agent_ai_usage`; it does not store message text, replies, Telegram IDs or API keys. Telemetry is best-effort and will not block a Telegram reply if the usage table is unavailable. Cost estimates use the model rates documented in `server/ai-usage.ts` and should be treated as estimates if OpenAI pricing changes.
 

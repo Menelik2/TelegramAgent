@@ -349,7 +349,7 @@ export async function getAiRuntimeSettings(options: { strict?: boolean } = {}): 
         provider: (process.env.AI_PROVIDER || "").trim().toLowerCase() === "openai" ? "openai" : "gemini",
         model:
           (process.env.AI_PROVIDER || "").trim().toLowerCase() === "openai"
-            ? (process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini")
+            ? (process.env.OPENAI_MODEL?.trim() || "gpt-6-luna")
             : (process.env.GEMINI_MODEL?.trim() || DEFAULT_AI_SETTINGS.model)
       };
     }
@@ -361,7 +361,7 @@ export async function getAiRuntimeSettings(options: { strict?: boolean } = {}): 
         provider: (process.env.AI_PROVIDER || "").trim().toLowerCase() === "openai" ? "openai" : "gemini",
         model:
           (process.env.AI_PROVIDER || "").trim().toLowerCase() === "openai"
-            ? (process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini")
+            ? (process.env.OPENAI_MODEL?.trim() || "gpt-6-luna")
             : (process.env.GEMINI_MODEL?.trim() || DEFAULT_AI_SETTINGS.model)
       };
     }

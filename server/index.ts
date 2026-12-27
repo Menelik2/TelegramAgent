@@ -239,7 +239,7 @@ app.delete("/api/agent/owners/:userId", async (req, res) => {
 });
 const AI_MODELS = {
   gemini: ["gemini-3.5-flash-lite"],
-  openai: ["gpt-4o-mini", "gpt-4o"]
+  openai: ["gpt-6-luna", "gpt-4o-mini", "gpt-4o"]
 } as const;
 
 type AiProvider = keyof typeof AI_MODELS;

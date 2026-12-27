@@ -70,7 +70,7 @@ async function generateWithOpenAI(input: {
       model,
       temperature: 0.75,
       reasoning_effort: "none",
-      max_tokens: maxTokens,
+      max_completion_tokens: maxTokens,
       messages: [
         { role: "system", content: buildSystemInstruction({ ...input, incomingText: input.incomingText }) },
         { role: "user", content: buildUserPrompt(input) }

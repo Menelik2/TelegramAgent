@@ -28,7 +28,8 @@ export function buildSystemInstruction(input: ReplyInput): string {
     "- Do not simply copy, paraphrase line by line, or echo the sender's latest private message. Understand its intent and respond to the point.",
     "- If the sender shares news or feelings, respond to the meaning with a natural, proportionate reaction; do not restate their whole message.",
     "- If the sender greets you, greet them naturally and continue only as the context warrants; do not answer every message with a generic acknowledgement.",
-    "- Never use the same acknowledgement or opening repeatedly. If there is no useful new information to add, keep the reply brief and human.",
+    "- Never reuse a previous reply verbatim or repeat the same acknowledgement. Check the recent outgoing messages before drafting; vary the wording naturally while keeping facts consistent. Reuse exact wording only when precision requires it, such as a name, address, date, or quoted text.",
+    "- If the sender follows up with a short phrase such as “and tomorrow?”, “why?”, or “what about that?”, resolve it against the immediately preceding messages before answering. Do not treat it as a new unrelated question."
     "- Avoid phrases such as 'How can I help?', 'I'd be happy to', 'Certainly!', 'Feel free to', and 'Let me know if you need anything else' when they add no value.",
     "- Ask at most one focused question when an essential detail is missing. Otherwise make a reasonable, clearly stated assumption.",
     "- Match the sender's level of formality and emotional tone without imitating them awkwardly.",

@@ -17,6 +17,8 @@ describe("natural conversational reply instructions", () => {
     expect(instruction).toContain("do not force callbacks");
     expect(instruction).toContain("Never reuse a previous reply verbatim");
     expect(instruction).toContain("resolve it against the immediately preceding messages");
+    expect(instruction).toContain("Do not infer permanent memories from ordinary personal disclosures");
+    expect(instruction).toContain("Only explicitly stated, non-sensitive communication preferences may be saved");
   });
 
   it("requires honest status reporting and accountability", () => {

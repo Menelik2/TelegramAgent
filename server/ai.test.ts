@@ -42,7 +42,7 @@ describe("natural Telegram replies", () => {
     expect(body.messages[0].content).toContain("Answer the actual request, not merely acknowledge it");
     expect(body.messages[0].content).toContain("give the answer first");
     expect(body.messages[0].content).toContain("Do not simply copy, paraphrase line by line, or echo the sender's latest private message");
-    expect(body.messages[0].content).toContain("Never use the same acknowledgement or opening repeatedly");
+    expect(body.messages[0].content).toContain("Never reuse a previous reply verbatim or repeat the same acknowledgement");
     expect(body.messages[0].content).toContain("Use contact-specific notes only for the matching contact");
     expect(body.messages[0].content).not.toContain("latest incoming message is English");
     expect(body.max_completion_tokens).toBe(2400);

@@ -12,7 +12,7 @@ import { recordOpenAiUsage } from "./ai-usage.js";
  *   AI_PROVIDER=gemini   + GEMINI_API_KEY  (+ GEMINI_MODEL=gemini-3.5-flash-lite)
  */
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_OPENAI_MODEL = "gpt-4o-mini";
+const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
 
 type GeminiResponse = {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean; functionCall?: unknown; executableCode?: unknown; codeExecutionResult?: unknown }> }; finishReason?: string }>;
@@ -69,6 +69,7 @@ async function generateWithOpenAI(input: {
     body: JSON.stringify({
       model,
       temperature: 0.75,
+      reasoning_effort: "none",
       max_tokens: maxTokens,
       messages: [
         { role: "system", content: buildSystemInstruction({ ...input, incomingText: input.incomingText }) },
@@ -259,7 +260,7 @@ export async function generateReply(input: {
 
     // If only an OpenAI key is available, try the other standard OpenAI model.
     if (provider === "openai") {
-      const fallbackModel = model === "gpt-4o-mini" ? "gpt-4o" : "gpt-4o-mini";
+      const fallbackModel = model === "gpt-6-luna" ? "gpt-4o" : "gpt-6-luna";
       try {
         return await runProvider("openai", input, fallbackModel, overrideSettings?.apiKey);
       } catch (fallbackError) {

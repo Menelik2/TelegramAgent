@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { estimateOpenAiCostUsd } from "./ai-usage.js";
 
 describe("OpenAI usage cost estimates", () => {
+  it("estimates GPT-6 Luna input and output costs", () => {
+    expect(estimateOpenAiCostUsd({ model: "gpt-6-luna", inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(0.6);
+  });
+
   it("estimates gpt-4o-mini input and output costs", () => {
     expect(estimateOpenAiCostUsd({ model: "gpt-4o-mini", inputTokens: 1_000_000, outputTokens: 1_000_000 })).toBe(0.75);
   });

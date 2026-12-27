@@ -8,7 +8,7 @@ import { recordOpenAiUsage } from "./ai-usage.js";
  * AI providers for Telegram auto-replies.
  * Goal: replies should feel like a real person — clear, warm, useful, never chatbot-like.
  *
- *   AI_PROVIDER=openai   + OPENAI_API_KEY  (+ OPENAI_MODEL=gpt-4o recommended)
+ *   AI_PROVIDER=openai   + OPENAI_API_KEY  (+ OPENAI_MODEL=gpt-4o-mini recommended)
  *   AI_PROVIDER=gemini   + GEMINI_API_KEY  (+ GEMINI_MODEL=gemini-3.5-flash-lite)
  */
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";

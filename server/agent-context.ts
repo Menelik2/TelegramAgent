@@ -7,7 +7,7 @@ const STOP_WORDS = new Set([
 
 function terms(value: string): Set<string> {
   return new Set(
-    (value.toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])
+    (value.toLocaleLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) || [])
       .filter(token => !STOP_WORDS.has(token))
   );
 }
@@ -20,7 +20,8 @@ export function selectRelevantMemories(
   maxChars = 2400
 ): string[] {
   const safeLimit = Math.max(0, Math.min(12, Math.floor(limit)));
-  if (!safeLimit) return [];
+  const safeMaxChars = Math.max(0, Math.floor(maxChars));
+  if (!safeLimit || !safeMaxChars) return [];
   const queryTerms = terms(incomingText);
   const ranked = memories.map((memory, index) => {
     const memoryTerms = terms(memory);
@@ -38,10 +39,14 @@ export function selectRelevantMemories(
   const result: string[] = [];
   let used = 0;
   for (const item of selected) {
-    const remaining = maxChars - used;
+    const separatorLength = result.length > 0 ? 1 : 0;
+    const remaining = safeMaxChars - used - separatorLength;
     if (remaining <= 0) break;
     const value = item.memory.slice(0, remaining);
-    if (value) { result.push(value); used += value.length; }
+    if (value) {
+      result.push(value);
+      used += separatorLength + value.length;
+    }
   }
   return result;
 }

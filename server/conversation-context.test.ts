@@ -43,7 +43,7 @@ describe("buildConversationContext", () => {
     const context = buildConversationContext([
       turn(2, "outgoing", "I will check.", false),
       turn(1, "incoming", "Thanks")
-    ]);
+    ], { since: "2026-12-27T00:00:00.000Z" });
     expect(context).toContain('"author":"Owner writing example"');
   });
 

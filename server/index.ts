@@ -4,6 +4,7 @@ import cors from "cors";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { decideReply, safeText } from "./policy.js";
 import { selectRelevantMemories } from "./agent-context.js";
+import { buildRecentConversationContext } from "./conversation-context.js";
 import { groupSenderScope, isGroupAddressedToBot, stripBotMention } from "./telegram-routing.js";
 import { rateLimit } from "./rate-limit.js";
 import { generateReply, isAiConfigured, AiQuotaError, getAiProviderLabel } from "./ai.js";
@@ -764,13 +765,9 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
     if (isPersistentStoreConfigured()) {
       try {
         const history = await listConversationMessages(chatId, 0, 100, businessConnectionId);
-        // recordMessage runs before this lookup; exclude the current update because it is
-        // already supplied separately as latestMessage to the model.
-        const window = history.filter(item => item.updateId !== updateId).slice(-16);
-        recentMessages = window.map(item => {
-          const who = item.direction === "incoming" ? "Them" : "Me";
-          return who + ": " + item.text.slice(0, 900);
-        }).join("\n").slice(-9000);
+        // The store returns newest-first. Keep the latest prior messages and restore
+        // chronological order before passing them to the model.
+        recentMessages = buildRecentConversationContext(history, { currentUpdateId: updateId });
       } catch { /* */ }
     }
     // For new and returning contacts, ground replies in the history actually

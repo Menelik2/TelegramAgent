@@ -4,7 +4,7 @@ import cors from "cors";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { decideReply, safeText } from "./policy.js";
 import { selectRelevantMemories } from "./agent-context.js";
-import { extractExplicitCommunicationPreference, mergeContactPreference } from "./contact-preferences.js";
+import { contactNoteForSender, extractExplicitCommunicationPreference, mergeContactPreference } from "./contact-preferences.js";
 import { buildRecentConversationContext } from "./conversation-context.js";
 import { groupSenderScope, isGroupAddressedToBot, stripBotMention } from "./telegram-routing.js";
 import { rateLimit } from "./rate-limit.js";
@@ -697,9 +697,10 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
   let contactHasSavedRecord = false;
   if (isProfileStoreConfigured()) {
     try {
-      const contact = (await listContacts()).find(item => item.senderId === senderId);
+      const contacts = await listContacts();
+      const contact = contacts.find(item => item.senderId === senderId);
       // Contact notes are scoped to this Telegram sender; never mix one person's context with another's.
-      contactMemory = safeText(contact?.note || "", 200);
+      contactMemory = safeText(contactNoteForSender(contacts, senderId), 200);
       contactHasSavedRecord = Boolean(contact);
       // A saved contact preference is authoritative, including revocations.
       contactAllowed = contact ? contact.enabled : allowlist.has(senderId);

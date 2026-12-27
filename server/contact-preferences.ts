@@ -1,3 +1,9 @@
+export type ContactNoteRecord = { senderId: string; note: string };
+
+/** Return only the note belonging to the exact Telegram sender. */
+export function contactNoteForSender(contacts: ContactNoteRecord[], senderId: string): string {
+  return contacts.find(contact => contact.senderId === senderId)?.note.slice(0, 200) || "";
+}
 const languageNames: Record<string, string> = {
   english: "English",
   amharic: "Amharic",

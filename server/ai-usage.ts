@@ -1,6 +1,7 @@
 type UsageInput = { model: string; inputTokens: number; outputTokens: number };
 
 const MODEL_RATES_USD_PER_MILLION: Record<string, { input: number; output: number }> = {
+  "gpt-6-luna": { input: 0.10, output: 0.50 },
   "gpt-4o-mini": { input: 0.15, output: 0.60 },
   "gpt-4o": { input: 2.50, output: 10.00 }
 };

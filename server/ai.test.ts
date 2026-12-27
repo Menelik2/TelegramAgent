@@ -139,14 +139,14 @@ describe("natural Telegram replies", () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain("api.openai.com");
   });
 
-  it("does not send a personal provider key to the alternate vendor", async () => {
+  it("does not retry with a more expensive model after an OpenAI failure", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ error: { message: "provider unavailable" } }, { status: 503 }));
     await expect(generateReply(
       { incomingText: "Hello" },
       { ...settings("openai", true), apiKey: "personal-openai-key" }
-    )).rejects.toThrow(/personal-openai-key|fallback/);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[1][0])).toContain("api.openai.com");
+    )).rejects.toThrow("OpenAI API request failed (503).");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("api.openai.com");
   });
 
   it("preserves owner review even when a provider wraps the marker", async () => {

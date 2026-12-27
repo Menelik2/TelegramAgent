@@ -7,7 +7,7 @@ const STOP_WORDS = new Set([
 
 function terms(value: string): Set<string> {
   return new Set(
-    (value.toLocaleLowerCase().match(/[\\p{L}\\p{N}]{2,}/gu) || [])
+    (value.toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [])
       .filter(token => !STOP_WORDS.has(token))
   );
 }

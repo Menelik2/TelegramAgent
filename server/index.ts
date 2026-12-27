@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { decideReply, safeText } from "./policy.js";
+import { selectRelevantMemories } from "./agent-context.js";
 import { groupSenderScope, isGroupAddressedToBot, stripBotMention } from "./telegram-routing.js";
 import { rateLimit } from "./rate-limit.js";
 import { generateReply, isAiConfigured, AiQuotaError, getAiProviderLabel } from "./ai.js";
@@ -756,7 +757,7 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
     catch (error) { await logEvent("preferences_read_failed", error instanceof Error ? error.message : "Could not load preferences.", { updateId, senderId, chatId }); }
     let memories: string[] = [];
     if (preferences.memoryEnabled) {
-      try { memories = await getEnabledMemories(); }
+      try { memories = selectRelevantMemories(await getEnabledMemories(), text); }
       catch (error) { await logEvent("memory_read_failed", error instanceof Error ? error.message : "Could not load memories; continuing without them.", { updateId, senderId, chatId }); }
     }
     let recentMessages = "";
@@ -765,11 +766,11 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
         const history = await listConversationMessages(chatId, 0, 100, businessConnectionId);
         // recordMessage runs before this lookup; exclude the current update because it is
         // already supplied separately as latestMessage to the model.
-        const window = history.filter(item => item.updateId !== updateId).slice(-40);
+        const window = history.filter(item => item.updateId !== updateId).slice(-16);
         recentMessages = window.map(item => {
           const who = item.direction === "incoming" ? "Them" : "Me";
           return who + ": " + item.text.slice(0, 900);
-        }).join("\n").slice(-24000);
+        }).join("\n").slice(-9000);
       } catch { /* */ }
     }
     // For new and returning contacts, ground replies in the history actually

@@ -12,13 +12,15 @@ describe("multi-message conversation scenarios", () => {
     ];
     const context = buildRecentConversationContext(historyNewestFirst, { currentUpdateId: "3" });
     const memories = selectRelevantMemories([
-      "Mimi prefers meeting after 2 PM.",
       "The owner usually replies in Amharic.",
       "The owner is building a movie discovery website.",
+      "The owner prefers concise replies.",
+      "The owner uses PostgreSQL for projects.",
+      "Mimi prefers meeting after 2 PM.",
       "Mimi is allergic to peanuts."
-    ], "And tomorrow?", 8);
+    ], "And tomorrow after 2 PM?", 8);
     const prompt = JSON.parse(buildUserPrompt({
-      incomingText: "And tomorrow?",
+      incomingText: "And tomorrow after 2 PM?",
       recentContext: [
         "Earlier conversation (oldest to newest):\n" + context,
         "Relevant owner-approved notes:\n" + memories.join("\n")
@@ -30,7 +32,7 @@ describe("multi-message conversation scenarios", () => {
     );
     expect(memories).toContain("Mimi prefers meeting after 2 PM.");
     expect(memories).not.toContain("Mimi is allergic to peanuts.");
-    expect(prompt.latestMessage).toBe("And tomorrow?");
+    expect(prompt.latestMessage).toBe("And tomorrow after 2 PM?");
     expect(prompt.conversationAndOwnerNotes).toContain("Mimi: Can we meet today?");
     expect(prompt.conversationAndOwnerNotes).toContain("Me: Today is fully booked.");
     expect(prompt.conversationAndOwnerNotes).toContain("Mimi prefers meeting after 2 PM.");

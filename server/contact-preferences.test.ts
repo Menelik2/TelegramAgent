@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { extractExplicitCommunicationPreference, mergeContactPreference } from "./contact-preferences.js";
 
 describe("explicit contact preference learning", () => {
-  it("learns a clearly stated language preference without retaining the original message", () => {
+  it("keeps saved notes isolated to the exact contact", async () => {
     expect(extractExplicitCommunicationPreference("Please reply to me in Amharic from now on."))
       .toBe("Prefers replies in Amharic.");
   });

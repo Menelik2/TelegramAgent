@@ -11,7 +11,7 @@ import { rateLimit } from "./rate-limit.js";
 import { generateReply, isAiConfigured, AiQuotaError, getAiProviderLabel } from "./ai.js";
 import { getFeatureConfig, isInQuietHours, pickReplyDelayMs, sleep, isSameLocalDay, featureStatusSummary } from "./features.js";
 import { claimUpdate, clearStoredInboxHistory, getLastActivityAt, isPersistentStoreConfigured, listConversationMessages, listEvents, listInbox, storedContactUsernames, getInboxConversation, recordEvent, recordMessage, releaseUpdate, getAiRuntimeSettings, saveAiRuntimeSettings, parseConversationId, listDashboardOwnerIds, addDashboardOwnerId, removeDashboardOwnerId } from "./store.js";
-import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact } from "./profile-store.js";
+import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact, updateContactNote } from "./profile-store.js";
 
 import { multiUserEnabled, tenantWebhook } from "./tenant-agent.js";
 import { telegramProfileLabels } from "./telegram-profile-labels.js";
@@ -694,11 +694,13 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
   }
   let contactAllowed = allowlist.has(senderId);
   let contactMemory = "";
+  let contactHasSavedRecord = false;
   if (isProfileStoreConfigured()) {
     try {
       const contact = (await listContacts()).find(item => item.senderId === senderId);
       // Contact notes are scoped to this Telegram sender; never mix one person's context with another's.
       contactMemory = safeText(contact?.note || "", 200);
+      contactHasSavedRecord = Boolean(contact);
       // A saved contact preference is authoritative, including revocations.
       contactAllowed = contact ? contact.enabled : allowlist.has(senderId);
     } catch (error) {
@@ -759,13 +761,13 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
     catch (error) { await logEvent("preferences_read_failed", error instanceof Error ? error.message : "Could not load preferences.", { updateId, senderId, chatId }); }
     // Persist only an explicitly requested, narrowly scoped communication preference.
     // Never save the raw message or infer a memory from personal disclosures.
-    if (preferences.memoryEnabled && isProfileStoreConfigured()) {
+    if (preferences.memoryEnabled && isProfileStoreConfigured() && contactHasSavedRecord) {
       const preference = extractExplicitCommunicationPreference(text);
       if (preference) {
         const updatedNote = mergeContactPreference(contactMemory, preference);
         if (updatedNote !== contactMemory) {
           try {
-            await setContact({ senderId, enabled: contactAllowed, note: updatedNote });
+            await updateContactNote(senderId, updatedNote);
             contactMemory = updatedNote;
             await logEvent("contact_preference_learned", "Saved an explicitly stated communication preference.", { updateId, senderId, chatId });
           } catch (error) {

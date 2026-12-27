@@ -4,6 +4,7 @@ import cors from "cors";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { decideReply, safeText } from "./policy.js";
 import { selectRelevantMemories } from "./agent-context.js";
+import { extractExplicitCommunicationPreference, mergeContactPreference } from "./contact-preferences.js";
 import { buildRecentConversationContext } from "./conversation-context.js";
 import { groupSenderScope, isGroupAddressedToBot, stripBotMention } from "./telegram-routing.js";
 import { rateLimit } from "./rate-limit.js";
@@ -756,6 +757,23 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
     let preferences = defaultPreferences;
     try { preferences = await getPreferences(); }
     catch (error) { await logEvent("preferences_read_failed", error instanceof Error ? error.message : "Could not load preferences.", { updateId, senderId, chatId }); }
+    // Persist only an explicitly requested, narrowly scoped communication preference.
+    // Never save the raw message or infer a memory from personal disclosures.
+    if (preferences.memoryEnabled && isProfileStoreConfigured()) {
+      const preference = extractExplicitCommunicationPreference(text);
+      if (preference) {
+        const updatedNote = mergeContactPreference(contactMemory, preference);
+        if (updatedNote !== contactMemory) {
+          try {
+            await setContact({ senderId, enabled: contactAllowed, note: updatedNote });
+            contactMemory = updatedNote;
+            await logEvent("contact_preference_learned", "Saved an explicitly stated communication preference.", { updateId, senderId, chatId });
+          } catch (error) {
+            await logEvent("contact_preference_learn_failed", error instanceof Error ? error.message : "Could not save contact preference.", { updateId, senderId, chatId });
+          }
+        }
+      }
+    }
     let memories: string[] = [];
     if (preferences.memoryEnabled) {
       try { memories = selectRelevantMemories(await getEnabledMemories(), text); }

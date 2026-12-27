@@ -42,7 +42,7 @@ export function buildConversationContext(
 
 function cleanLabel(value?: string): string {
   if (!value) return "";
-  return value.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 128);
+  return Array.from(value).filter(character => {\n    const code = character.charCodeAt(0);\n    return code >= 32 && code !== 127;\n  }).join("").trim().slice(0, 128);
 }
 
 function normalize(value: string): string {

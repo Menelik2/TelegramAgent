@@ -147,18 +147,23 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   return { account: accounts[0], warning };
 }
 
-export async function tenantControls(owner: string, text: string): Promise<void> {
-  // Idempotent creation; the SQL connect function separately binds verified Business connections.
-  const existing = await tenantDb<Array<{ owner_id: string }>>("tenant_accounts?owner_id=" + eq(owner));
-  if (!existing.length) {
-    // Concurrent /start and connection updates are safe through the upsert RPC.
-    await tenantDb("rpc/tenant_register", "POST", { p_owner: owner });
-  }
+export async function tenantControls(owner: string, text: string, updateId?: string): Promise<void> {
   const command = text.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
+  // Registration is idempotent. Finish prerequisite reads before claiming the
+  // update so Telegram can retry a storage failure without replaying an action.
+  let account = await tenantAccount(owner, true);
+  const connections = command === "/status"
+    ? await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner))
+    : [];
+  if (updateId !== undefined) {
+    const claimed = await tenantDb<boolean>("rpc/tenant_control_claim", "POST", { p_update: updateId, p_owner: owner });
+    if (!claimed) return;
+  }
   let response = "Your private AI agent\n\n1. Connect this bot to your account using Telegram’s connected Business/Secretary bot settings. Choose the chats it may access and allow replies. Open /dashboard to set up a manual inbox.\n2. Send /enable to consent to AI processing and enable automatic replies. New eligible chats receive replies automatically. Approved incoming message text is sent to the configured AI provider and stored for up to 7 days while the worker runs, or until you clear it sooner.\n\n/pause — pause automatic replies\n/status — connection status\n/dashboard — private web dashboard\n/clearhistory — clear your stored copies\n\nStarting this bot alone does not give it access to your inbox.";
   if (command === "/enable") {
     try {
       const result = await saveTenantSettings(owner, { enabled: true, consent: true });
+      account = result.account;
       response = result.warning || "Automatic replies enabled for new eligible chats. Open /dashboard to allow existing chats and review reply activity. /pause stops automatic replies.";
     } catch (error) {
       response = error instanceof TenantActivationError || error instanceof TenantSchemaError
@@ -168,11 +173,10 @@ export async function tenantControls(owner: string, text: string): Promise<void>
   } else if (command === "/pause") {
     try {
       const result = await saveTenantSettings(owner, { enabled: false });
+      account = result.account;
       response = result.warning || "Automatic replies paused.";
     } catch { response = "Could not confirm automatic replies were paused. Retry /pause or disconnect the bot in Telegram to revoke its access."; }
   } else if (command === "/status") {
-    const account = await tenantAccount(owner);
-    const connections = await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner));
     response = `Automatic replies: ${account.enabled ? "on" : "off"}. Saved connections: ${connections.length}. Permissions are checked again before every reply. Use /dashboard to review your inbox.`;
   } else if (command === "/clearhistory") {
     if (text.trim().toLowerCase() === "/clearhistory confirm") {
@@ -180,7 +184,6 @@ export async function tenantControls(owner: string, text: string): Promise<void>
       response = `Cleared ${count} stored message copies and cancelled queued replies. Conversation IDs remain. Original Telegram messages are unchanged.`;
     } else response = "Send /clearhistory confirm to erase only your stored message copies and cancel queued replies. Original Telegram messages stay unchanged. An in-progress send may still complete.";
   }
-  const account = await tenantAccount(owner);
   const dashboardUrl = tenantDashboardUrl();
   if (command === "/dashboard") {
     response = `Your private dashboard\n\nAutomatic replies: ${account.enabled ? "on" : "paused"}.\nUse the buttons below to control automatic replies for your selected Telegram chats.`;
@@ -205,8 +208,7 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
   const callback = update.callback_query;
   if (callback && callback.message?.chat?.type === "private" && String(callback.message.chat.id) === String(callback.from?.id) && /^tenant:(enable|pause|status|clearhistory)$/.test(String(callback.data))) {
     await telegramCall("answerCallbackQuery", { callback_query_id: callback.id }).catch(() => undefined);
-    const claimed = await tenantDb<boolean>("rpc/tenant_control_claim", "POST", { p_update: String(update.update_id), p_owner: String(callback.from.id) });
-    if (claimed) await tenantControls(String(callback.from.id), "/" + String(callback.data).slice(7));
+    await tenantControls(String(callback.from.id), "/" + String(callback.data).slice(7), String(update.update_id));
     return;
   }
   if (update.business_connection?.id) { await syncConnection(String(update.business_connection.id)); return; }
@@ -215,8 +217,7 @@ export async function tenantWebhook(update: Record<string, any>): Promise<boolea
     const command = typeof direct.text === "string" ? direct.text.trim().split(/\s+/)[0].split("@")[0].toLowerCase() : "";
     // Ordinary private messages are not control commands; avoid repeated /start replies.
     if (!["/start", "/dashboard", "/enable", "/pause", "/status", "/clearhistory"].includes(command)) return;
-    const claimed = await tenantDb<boolean>("rpc/tenant_control_claim", "POST", { p_update: String(update.update_id), p_owner: String(direct.from.id) });
-    if (claimed) await tenantControls(String(direct.from.id), String(direct.text || "/start"));
+    await tenantControls(String(direct.from.id), direct.text, String(update.update_id));
     return;
   }
   const deleted = update.deleted_business_messages;

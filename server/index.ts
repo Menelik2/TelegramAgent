@@ -73,7 +73,7 @@ app.get("/api/status", async (_req, res) => {
   let lastActivityAt: string | null = null;
   try { enabled = await getAutomationEnabled(); } catch { /* */ }
   try { lastActivityAt = await getLastActivityAt(); } catch { /* */ }
-  const baseUrl = (process.env.APP_BASE_URL || (process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : "")).replace(/\/$/, "");
+  const baseUrl = webhookOrigin();
   return res.json({
     ok: true,
     automationEnabled: enabled,
@@ -539,7 +539,7 @@ app.post("/api/agent/simulate", rateLimit({ name: "simulate", limit: 20, windowM
 });
 
 app.get("/api/telegram/webhook", (_req, res) => {
-  const baseUrl = (process.env.APP_BASE_URL || (process.env.VERCEL_URL ? "https://" + process.env.VERCEL_URL : "")).replace(/\/$/, "");
+  const baseUrl = webhookOrigin();
   return res.status(200).json({
     ok: true,
     message: "Telegram webhook endpoint is online. Telegram must call this URL with POST (browsers use GET, which only shows this status).",

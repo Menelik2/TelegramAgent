@@ -352,6 +352,32 @@ describe("multi-user account boundary",()=>{
     const r=await nativeFetch(base+"/api/telegram/webhook",{method:"POST",headers:{"content-type":"application/json","x-telegram-bot-api-secret-token":"webhook-secret"},body:JSON.stringify(update)});
     expect(r.status).toBe(200);expect((await db.query("select * from tenant_jobs")).rows).toHaveLength(1);
   });
+  it.each(["command","button"])("recovers a status %s after the connection read fails",async kind=>{
+    await connect(1);
+    const chat = {type:"private",id:1};
+    const update = kind === "command"
+      ? {update_id:65,message:{chat,from:{id:1},text:"/status"}}
+      : {update_id:65,callback_query:{id:"status",from:{id:1},message:{chat},data:"tenant:status"}};
+    missingResource="tenant_connections";
+    await expect(tenantWebhook(update)).rejects.toThrow();
+    expect(sent).toHaveLength(0);
+    missingResource="";
+    await tenantWebhook(update);
+    await tenantWebhook(update);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toContain("Saved connections: 1");
+  });
+  it("recovers /start after registration fails and never repeats an uncertain send",async()=>{
+    const update={update_id:66,message:{chat:{type:"private",id:1},from:{id:1},text:"/start"}};
+    missingResource="tenant_register";
+    await expect(tenantWebhook(update)).rejects.toThrow();
+    missingResource="";
+    loseDeliveryResponse=true;
+    await expect(tenantWebhook(update)).rejects.toThrow();
+    loseDeliveryResponse=false;
+    await tenantWebhook(update);
+    expect(sent).toHaveLength(1);
+  });
   it("provides private onboarding and deduplicates control commands",async()=>{
     await tenantWebhook({update_id:1,message:{chat:{type:"private",id:1},from:{id:1},text:"/start"}});
     await tenantWebhook({update_id:1,message:{chat:{type:"private",id:1},from:{id:1},text:"/start"}});

@@ -106,7 +106,7 @@ In Vercel, open **Project → Settings → Environment Variables**. Add the foll
 
 Do **not** run any older multi-user schema files. The five files above are the only migrations required by the current single-owner implementation.
 
-The newest migrations add persistent automation and AI provider/model settings. The AI settings table stores only the selected provider, model, and fallback toggle; API keys remain in Vercel server-side environment variables. The dashboard supports Gemini (`gemini-2.5-flash-lite`, `gemini-2.5-flash`) and OpenAI (`gpt-4o-mini`, `gpt-4o`) when the matching server-side key is configured. The backend intentionally fails safely when required production persistence is unavailable. Do not enable automation until all migrations have been applied successfully.
+The newest migrations add persistent automation and AI provider/model settings. The AI settings table stores only the selected provider, model, and fallback toggle; API keys remain in Vercel server-side environment variables. The dashboard supports Gemini (`gemini-2.5-flash-lite`, `gemini-2.5-flash`) and OpenAI (`gpt-6-luna`, `gpt-6-luna`) when the matching server-side key is configured. The backend intentionally fails safely when required production persistence is unavailable. Do not enable automation until all migrations have been applied successfully.
 
 ### 4. Deploy and verify the app
 
@@ -246,3 +246,12 @@ clearing database copies.
 The app does not validate a new personal key against Google when it is saved;
 the first reply can still fail if the key is revoked, has no quota, or cannot
 access the selected model. Monitor the user's reply-job status.
+
+
+## OpenAI API cost monitoring
+
+The server defaults to `gpt-6-luna`, OpenAI's efficient model for focused, high-volume tasks. The dashboard now offers GPT-6 Luna as the OpenAI model choice. Older saved GPT-4o settings remain accepted by the database migration for compatibility, but are no longer offered for new selections. Keep the API key on the server only (`OPENAI_API_KEY`); never expose it through a `VITE_*` variable or commit a real key.
+
+For token-level usage telemetry, apply both `supabase/migrations/20261227000000_openai_usage_telemetry.sql` and `supabase/migrations/20261227010000_allow_gpt6_luna.sql` in the Supabase SQL Editor and set `OPENAI_USAGE_LOGGING_ENABLED=true`. The server records model, input/output token counts and an estimated cost in `agent_ai_usage`; it does not store message text, replies, Telegram IDs or API keys. Telemetry is best-effort and will not block a Telegram reply if the usage table is unavailable. Cost estimates use the model rates documented in `server/ai-usage.ts` and should be treated as estimates if OpenAI pricing changes.
+
+To route replies through OpenAI, set `AI_PROVIDER=openai`, `OPENAI_API_KEY` and `OPENAI_MODEL=gpt-6-luna` in the server environment, or select OpenAI / GPT-6 Luna in the authenticated AI settings dashboard. The example environment keeps Gemini selected so a deployment does not unexpectedly begin consuming paid credits. Set a project budget and usage alerts in the OpenAI Platform as the authoritative spending control. Database telemetry is for application-level visibility, not a hard billing cap. Existing Gemini support and saved AI provider settings remain available.

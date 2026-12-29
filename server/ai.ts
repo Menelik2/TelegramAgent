@@ -2,22 +2,24 @@ import { contentReviewReason, includesProtectedData } from "./policy.js";
 import { operationSignal } from "./operation-deadline.js";
 import { type ReplyInput, buildSystemInstruction, buildUserPrompt, sanitizeHumanReply, replyTokenBudget } from "./reply-style.js";
 import { getAiRuntimeSettings } from "./store.js";
+import { recordOpenAiUsage } from "./ai-usage.js";
 
 /**
  * AI providers for Telegram auto-replies.
  * Goal: replies should feel like a real person — clear, warm, useful, never chatbot-like.
  *
- *   AI_PROVIDER=openai   + OPENAI_API_KEY  (+ OPENAI_MODEL=gpt-4o recommended)
+ *   AI_PROVIDER=openai   + OPENAI_API_KEY  (+ OPENAI_MODEL=gpt-4o-mini recommended)
  *   AI_PROVIDER=gemini   + GEMINI_API_KEY  (+ GEMINI_MODEL=gemini-3.5-flash-lite)
  */
 const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
-const DEFAULT_OPENAI_MODEL = "gpt-4o";
+const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
 
 type GeminiResponse = {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean; functionCall?: unknown; executableCode?: unknown; codeExecutionResult?: unknown }> }; finishReason?: string }>;
 };
 
 type OpenAiResponse = {
+  usage?: { prompt_tokens?: number; completion_tokens?: number };
   choices?: Array<{ message?: { content?: string; tool_calls?: unknown; function_call?: unknown }; finish_reason?: string }>;
 };
 
@@ -67,7 +69,8 @@ async function generateWithOpenAI(input: {
     body: JSON.stringify({
       model,
       temperature: 0.75,
-      max_tokens: maxTokens,
+      reasoning_effort: "none",
+      max_completion_tokens: maxTokens,
       messages: [
         { role: "system", content: buildSystemInstruction({ ...input, incomingText: input.incomingText }) },
         { role: "user", content: buildUserPrompt(input) }
@@ -83,6 +86,15 @@ async function generateWithOpenAI(input: {
       );
     }
     throw new Error(`OpenAI API request failed (${response.status}).`);
+  }
+
+  // Usage telemetry contains token counts only; message content and credentials are never stored.
+  if (result.usage) {
+    void recordOpenAiUsage({
+      model,
+      inputTokens: result.usage.prompt_tokens || 0,
+      outputTokens: result.usage.completion_tokens || 0
+    }).catch(() => undefined);
   }
 
   const choice = result.choices?.[0];
@@ -246,16 +258,8 @@ export async function generateReply(input: {
       }
     }
 
-    // If only an OpenAI key is available, try the other standard OpenAI model.
-    if (provider === "openai") {
-      const fallbackModel = model === "gpt-4o-mini" ? "gpt-4o" : "gpt-4o-mini";
-      try {
-        return await runProvider("openai", input, fallbackModel, overrideSettings?.apiKey);
-      } catch (fallbackError) {
-        throw new Error("Selected AI model and automatic fallback both failed. " +
-          (fallbackError instanceof Error ? fallbackError.message : "Fallback model unavailable."));
-      }
-    }
+    // Do not silently switch to a more expensive model after an OpenAI failure.
+    // Preserve the selected model and surface the error for owner handling.
 
     throw primaryError;
   }

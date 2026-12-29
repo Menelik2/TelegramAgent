@@ -41,6 +41,14 @@ export async function setContact(c: Pick<AgentContact, "senderId" | "enabled"> &
   const r = await request('agent_contacts?on_conflict=sender_id', { method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ sender_id: c.senderId, enabled: c.enabled, note: c.note?.slice(0, 200), updated_at: new Date().toISOString() }) });
   if (!r.ok) throw new Error('Contact permission could not be saved.');
 }
+export async function updateContactNote(senderId: string, note: string): Promise<void> {
+  const r = await request(`agent_contacts?sender_id=eq.${encodeURIComponent(senderId)}`, {
+    method: "PATCH",
+    headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ note: note.slice(0, 200), updated_at: new Date().toISOString() })
+  });
+  if (!r.ok) throw new Error("Contact preference could not be updated.");
+}
 export async function listMemories(before?: number): Promise<AgentMemory[]> {
   if (!configured()) return [];
   const r = await request(`agent_memories?select=id,memory,category,enabled,created_at&order=id.desc&limit=101${before === undefined ? '' : '&id=lt.' + before}`);

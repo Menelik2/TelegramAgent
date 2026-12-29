@@ -3,12 +3,15 @@ import express from "express";
 import cors from "cors";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { decideReply, safeText } from "./policy.js";
+import { selectRelevantMemories } from "./agent-context.js";
+import { contactNoteForSender, extractExplicitCommunicationPreference, mergeContactPreference } from "./contact-preferences.js";
+import { buildRecentConversationContext } from "./conversation-context.js";
 import { groupSenderScope, isGroupAddressedToBot, stripBotMention } from "./telegram-routing.js";
 import { rateLimit } from "./rate-limit.js";
 import { generateReply, isAiConfigured, AiQuotaError, getAiProviderLabel } from "./ai.js";
 import { getFeatureConfig, isInQuietHours, pickReplyDelayMs, sleep, isSameLocalDay, featureStatusSummary } from "./features.js";
 import { claimUpdate, clearStoredInboxHistory, getLastActivityAt, isPersistentStoreConfigured, listConversationMessages, listEvents, listInbox, storedContactUsernames, getInboxConversation, recordEvent, recordMessage, releaseUpdate, getAiRuntimeSettings, saveAiRuntimeSettings, parseConversationId, listDashboardOwnerIds, addDashboardOwnerId, removeDashboardOwnerId } from "./store.js";
-import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact } from "./profile-store.js";
+import { addMemory, updateMemory, deleteMemory, getAutomationEnabled, getEnabledMemories, getPreferences, getOwnerUserIds, environmentOwnerIds, saveOwnerUserIds, isProfileStoreConfigured, listContacts, listMemories, savePreferences, setAutomationEnabled, setContact, updateContactNote } from "./profile-store.js";
 
 import { multiUserEnabled, tenantWebhook } from "./tenant-agent.js";
 import { telegramProfileLabels } from "./telegram-profile-labels.js";
@@ -239,7 +242,7 @@ app.delete("/api/agent/owners/:userId", async (req, res) => {
 });
 const AI_MODELS = {
   gemini: ["gemini-3.5-flash-lite"],
-  openai: ["gpt-4o-mini", "gpt-4o"]
+  openai: ["gpt-6-luna"]
 } as const;
 
 type AiProvider = keyof typeof AI_MODELS;
@@ -691,11 +694,14 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
   }
   let contactAllowed = allowlist.has(senderId);
   let contactMemory = "";
+  let contactHasSavedRecord = false;
   if (isProfileStoreConfigured()) {
     try {
-      const contact = (await listContacts()).find(item => item.senderId === senderId);
+      const contacts = await listContacts();
+      const contact = contacts.find(item => item.senderId === senderId);
       // Contact notes are scoped to this Telegram sender; never mix one person's context with another's.
-      contactMemory = safeText(contact?.note || "", 200);
+      contactMemory = safeText(contactNoteForSender(contacts, senderId), 200);
+      contactHasSavedRecord = Boolean(contact);
       // A saved contact preference is authoritative, including revocations.
       contactAllowed = contact ? contact.enabled : allowlist.has(senderId);
     } catch (error) {
@@ -754,22 +760,35 @@ app.post("/api/telegram/webhook", (req, res, next) => multiUserEnabled() ? next(
     let preferences = defaultPreferences;
     try { preferences = await getPreferences(); }
     catch (error) { await logEvent("preferences_read_failed", error instanceof Error ? error.message : "Could not load preferences.", { updateId, senderId, chatId }); }
+    // Persist only an explicitly requested, narrowly scoped communication preference.
+    // Never save the raw message or infer a memory from personal disclosures.
+    if (preferences.memoryEnabled && isProfileStoreConfigured() && contactHasSavedRecord) {
+      const preference = extractExplicitCommunicationPreference(text);
+      if (preference) {
+        const updatedNote = mergeContactPreference(contactMemory, preference);
+        if (updatedNote !== contactMemory) {
+          try {
+            await updateContactNote(senderId, updatedNote);
+            contactMemory = updatedNote;
+            await logEvent("contact_preference_learned", "Saved an explicitly stated communication preference.", { updateId, senderId, chatId });
+          } catch (error) {
+            await logEvent("contact_preference_learn_failed", error instanceof Error ? error.message : "Could not save contact preference.", { updateId, senderId, chatId });
+          }
+        }
+      }
+    }
     let memories: string[] = [];
     if (preferences.memoryEnabled) {
-      try { memories = await getEnabledMemories(); }
+      try { memories = selectRelevantMemories(await getEnabledMemories(), text); }
       catch (error) { await logEvent("memory_read_failed", error instanceof Error ? error.message : "Could not load memories; continuing without them.", { updateId, senderId, chatId }); }
     }
     let recentMessages = "";
     if (isPersistentStoreConfigured()) {
       try {
         const history = await listConversationMessages(chatId, 0, 100, businessConnectionId);
-        // recordMessage runs before this lookup; exclude the current update because it is
-        // already supplied separately as latestMessage to the model.
-        const window = history.filter(item => item.updateId !== updateId).slice(-40);
-        recentMessages = window.map(item => {
-          const who = item.direction === "incoming" ? "Them" : "Me";
-          return who + ": " + item.text.slice(0, 900);
-        }).join("\n").slice(-24000);
+        // The store returns newest-first. Keep the latest prior messages and restore
+        // chronological order before passing them to the model.
+        recentMessages = buildRecentConversationContext(history, { currentUpdateId: updateId });
       } catch { /* */ }
     }
     // For new and returning contacts, ground replies in the history actually

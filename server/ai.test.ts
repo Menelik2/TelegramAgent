@@ -29,7 +29,7 @@ describe("natural Telegram replies", () => {
     expect(instruction).toContain("Do not volunteer or repeatedly announce that you are an AI");
     expect(instruction).toContain("return exactly [ESCALATE] so the owner can answer personally");
     expect(instruction).toContain("Never claim to be human or to be the account owner.");
-    expect(provider === "openai" ? body.max_tokens : body.generationConfig.maxOutputTokens).toBe(2400);
+    expect(provider === "openai" ? body.max_completion_tokens : body.generationConfig.maxOutputTokens).toBe(2400);
   });
 
   it.each(["Hola, ¿cómo estás?", "ሰላም፣ እንዴት ነህ?", "مرحبا كيف حالك؟", "😂", "why?"])("passes the message and context without forcing English: %s", async incomingText => {
@@ -42,10 +42,10 @@ describe("natural Telegram replies", () => {
     expect(body.messages[0].content).toContain("Answer the actual request, not merely acknowledge it");
     expect(body.messages[0].content).toContain("give the answer first");
     expect(body.messages[0].content).toContain("Do not simply copy, paraphrase line by line, or echo the sender's latest private message");
-    expect(body.messages[0].content).toContain("Never use the same acknowledgement or opening repeatedly");
+    expect(body.messages[0].content).toContain("Never reuse a previous reply verbatim or repeat the same acknowledgement");
     expect(body.messages[0].content).toContain("Use contact-specific notes only for the matching contact");
     expect(body.messages[0].content).not.toContain("latest incoming message is English");
-    expect(body.max_tokens).toBe(2400);
+    expect(body.max_completion_tokens).toBe(2400);
   });
 
   it.each(["openai", "gemini"] as const)("does not send incomplete %s output", async provider => {
@@ -139,14 +139,14 @@ describe("natural Telegram replies", () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain("api.openai.com");
   });
 
-  it("does not send a personal provider key to the alternate vendor", async () => {
+  it("does not retry with a more expensive model after an OpenAI failure", async () => {
     fetchMock.mockResolvedValueOnce(Response.json({ error: { message: "provider unavailable" } }, { status: 503 }));
     await expect(generateReply(
       { incomingText: "Hello" },
       { ...settings("openai", true), apiKey: "personal-openai-key" }
-    )).rejects.toThrow(/personal-openai-key|fallback/);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[1][0])).toContain("api.openai.com");
+    )).rejects.toThrow("OpenAI API request failed (503).");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("api.openai.com");
   });
 
   it("preserves owner review even when a provider wraps the marker", async () => {

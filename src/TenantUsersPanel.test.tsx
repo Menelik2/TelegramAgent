@@ -76,3 +76,19 @@ it("sends replies and changes AI only in the owner inbox", async () => {
   await screen.findByRole("button",{name:"Allow AI"});
   expect(apiRequest).toHaveBeenCalledWith("/api/agent/tenant-inbox/457983864/ai", expect.objectContaining({method:"PUT"}));
 });
+
+it("preserves an owner reply and warns when the delivery response is lost", async () => {
+  const apiRequest = vi.fn(async (path:string) => {
+    if (path === "/api/agent/tenant-inbox/457983864") return Response.json({conversations:[{chat_id:"77",connection_id:"c1",last_at:"2026-12-07",ai_allowed:true}]});
+    if (path.includes("/messages?")) return Response.json({messages:[]});
+    if (path.endsWith("/reply")) throw new TypeError("Network unavailable");
+    throw new Error("Unexpected request");
+  });
+  render(<TenantUsersPanel ownerOnly apiRequest={apiRequest}/>);
+  fireEvent.click(await screen.findByRole("button",{name:/Unnamed contact/}));
+  const input = await screen.findByLabelText("Manual reply") as HTMLTextAreaElement;
+  fireEvent.change(input,{target:{value:"Pending message"}});
+  fireEvent.click(screen.getByRole("button",{name:"Send reply"}));
+  await screen.findByText(/Check Telegram before retrying/);
+  expect(input.value).toBe("Pending message");
+});

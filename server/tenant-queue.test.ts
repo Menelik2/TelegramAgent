@@ -32,9 +32,9 @@ describe("bounded automatic queue processing",()=>{
     queue=Array.from({length:10},(_,n)=>job(n));await runTenantQueue();
     expect(processTenantJob).toHaveBeenCalledTimes(10);expect(queue).toHaveLength(0);
   });
-  it("limits one invocation to eight batches rather than running indefinitely",async()=>{
+  it("continues beyond eight batches so eligible jobs are not stranded",async()=>{
     queue=Array.from({length:40},(_,n)=>job(n));await runTenantQueue();
-    expect(processTenantJob).toHaveBeenCalledTimes(32);expect(queue).toHaveLength(8);
+    expect(processTenantJob).toHaveBeenCalledTimes(40);expect(queue).toHaveLength(0);
   });
   it("processes already claimed work when a later database claim fails",async()=>{
     vi.mocked(tenantDb).mockResolvedValueOnce([job(1)]).mockRejectedValueOnce(new Error("Storage failed"));

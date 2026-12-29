@@ -30,7 +30,9 @@ export async function runTenantQueue(deadlineAt = Date.now() + 240_000): Promise
     await tenantDb("rpc/tenant_retention", "POST", {});
     // Jobs become eligible 10 seconds after insertion. Never bypass that SQL guard.
     await delay(11_000, undefined, { signal: operationSignal(15_000) });
-    for (let batch = 0; batch < 8; batch++) {
+    // Leave time for in-flight database and Telegram work before the request ends.
+    // A fixed batch count can leave a busy queue stranded until another webhook arrives.
+    while (Date.now() < deadlineAt - 5000) {
       checkOperationDeadline();
       if (await runTenantBatch()) continue;
       const pending = await tenantDb<Array<{ update_id: string }>>("tenant_jobs?select=update_id&status=eq.pending&limit=1");

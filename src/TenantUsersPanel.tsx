@@ -136,7 +136,9 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
         setOwnerNotice(allowed ? "Automatic replies enabled for this chat." : "Automatic replies paused for this chat.");
       }
     } catch (cause) {
-      setOwnerNotice(cause instanceof Error ? cause.message : "Request failed.");
+      setOwnerNotice(action === "reply" && cause instanceof TypeError
+        ? "Delivery could not be confirmed. Check Telegram before retrying."
+        : cause instanceof Error ? cause.message : "Request failed.");
     } finally { ownerPending.current = false; setOwnerBusy(false); }
   };
 
@@ -229,7 +231,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
             </div>
             {!ownerOnly && <span className="support-read-only"><LockKeyhole size={14} aria-hidden /> Read-only · Access logged</span>}
             {ownerOnly
-              ? <button className="secondary-button compact" onClick={() => viewChat ? void openThread({chat_id:viewChat, connection_id:viewConnection}) : void openSupport("457983864")}>Refresh</button>
+              ? <button className="secondary-button compact" disabled={ownerBusy || supportLoading} onClick={() => viewChat ? void openThread({chat_id:viewChat, connection_id:viewConnection}) : void openSupport("457983864")}>Refresh</button>
               : <button className="secondary-button compact" onClick={closeSupport}><ArrowLeft size={15} aria-hidden /> Back to accounts</button>}
           </header>
           <div className="support-inbox-layout" data-thread-open={Boolean(viewChat)}>
@@ -252,7 +254,7 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
             <div className="support-content" aria-busy={supportLoading}>
               {viewChat && (
                 <div className="support-chat-heading">
-                  <button className="secondary-button compact support-back" onClick={() => {
+                  <button className="secondary-button compact support-back" disabled={ownerBusy} onClick={() => {
                     ++supportRequest.current;
                     setViewChat("");
                     setViewConnection("");

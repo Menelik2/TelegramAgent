@@ -1,6 +1,6 @@
 import { voicePresets } from "./voice-presets.js";
 import { describe, expect, it } from "vitest";
-import { buildSystemInstruction, buildUserPrompt } from "./reply-style.js";
+import { buildSystemInstruction, buildUserPrompt, sanitizeHumanReply } from "./reply-style.js";
 
 describe("natural conversational reply instructions", () => {
   const instruction = buildSystemInstruction({ incomingText: "How is the project going?", language: "English" });
@@ -27,6 +27,20 @@ describe("natural conversational reply instructions", () => {
     const amharic = buildSystemInstruction({ incomingText: "ሰላም", language: "English" });
     expect(amharic).toContain("For Amharic, use fluent, natural everyday phrasing in Ge'ez script");
     expect(amharic).toContain("Do not force a language switch");
+  });
+
+  it("guides casual Amharic replies without putting private examples into system instructions", () => {
+    const style = buildSystemInstruction({ incomingText: "እሺ thanks", recentContext: "private example" });
+    expect(style).toContain("የዕለት ተዕለት");
+    expect(style).toContain("owner writing examples from this chat");
+    expect(style).not.toContain("private example");
+    expect(instruction).not.toContain("የዕለት ተዕለት");
+  });
+
+  it("keeps a meaningful Amharic question while trimming a trailing helpdesk sign-off", () => {
+    expect(sanitizeHumanReply("ምንም አይደል። ሌላ ምን ልርዳዎት?")).toBe("ምንም አይደል።");
+    expect(sanitizeHumanReply("እሺ\nሌላ ምን ልርዳሽ፧")).toBe("እሺ");
+    expect(sanitizeHumanReply("ሌላ ምን ልርዳህ?")).toBe("ሌላ ምን ልርዳህ?");
   });
 
   it.each(voicePresets)("uses the saved $label guidance", voice => {

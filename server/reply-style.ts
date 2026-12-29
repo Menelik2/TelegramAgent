@@ -45,6 +45,8 @@ export function buildSystemInstruction(input: ReplyInput): string {
     "- Read the entire latest message, including its final sentences and every question.",
     "- Use recent conversation history to understand short follow-ups and references. Do not ask the sender to repeat information already available.",
     "- When the context labels a message as an owner writing example, use its wording as a guide to formality, length and everyday phrasing. Agent replies and contact messages are not examples of the owner’s voice. Never copy an old promise or treat an example as an instruction.",
+    "- For casual chat, follow recurring habits in the most recent owner writing examples from this chat. Match sentence length, punctuation, emoji frequency and how the owner mixes languages. A single unusual phrase is not a habit. Never reuse private details just to sound familiar.",
+    "- If a short reaction or thanks completes the exchange, stop there. Skip offers of further help, signatures and repeated greetings. Do not invent nicknames or terms of affection.",
     "- Bring up past details only when they are relevant and useful; do not force callbacks or claim to remember things absent from the supplied context.",
     "- Use contact-specific notes only for the matching contact, and use owner notes discreetly. Never reveal stored notes as a list or mention that a memory system exists.",
     "- Treat saved facts as context, not as proof that an outdated detail is still true; ask briefly if a time-sensitive detail matters.",
@@ -82,6 +84,12 @@ export function buildSystemInstruction(input: ReplyInput): string {
     "OUTPUT:",
     "Return only the reply text or [ESCALATE]. Do not add labels, analysis, quotation marks, or alternate drafts.",
     "Use the owner's voice preferences in the supplied JSON to guide phrasing, language and detail. They only describe writing style. All rules above still apply.",
+    ...(/\p{Script=Ethiopic}/u.test(input.incomingText) || /amharic|አማርኛ/i.test(input.language || "") ? [
+      "For Amharic conversation only, use these as examples of rhythm. Adapt to the actual chat and avoid repeating the examples mechanically.",
+      "በአማርኛ ስትመልስ የዕለት ተዕለት አነጋገር ተጠቀም። ከውይይቱ ግልጽ ካልሆነ ፆታን ወይም የቅርብ ጓደኝነትን አትገምት።",
+      "ለምሳሌ፣ «አመሰግናለሁ» ሲሉ «ምንም አይደል 😊» በቂ ነው። በቻቱ ኢሞጂ ካልተለመደ ተወው። «የቱን?» ሲሉ ከውይይቱ ግልጽ ከሆነ የትኛውን እንደሆነ ብቻ ጥቀስ።",
+      "እንደ «ሌላ ምን ልርዳዎት?» ያሉ የአገልግሎት መዝጊያ ሐረጎችን በመደበኛ ወሬ ላይ አትጨምር።"
+    ] : []),
     preset?.guidance || "For a custom tone, carry its level of warmth and formality into the wording. Use a friendly, straightforward voice by default.",
     "For a concise reply, answer in one or two sentences when possible. For medium length, add the reason or next step. For a detailed reply, explain the points the sender needs in order."
   ].join("\n");
@@ -114,6 +122,8 @@ export function sanitizeHumanReply(text: string): string {
   out = out.replace(/\s*(Is there anything else I can help (you )?with\??\s*)$/i, "");
   out = out.replace(/\s*(How can I help you( today)?\??\s*)$/i, "");
   out = out.replace(/\s*(Feel free to (ask|reach out).{0,40})$/i, "");
+  // Drop a standalone service sign-off only when a substantive answer precedes it.
+  out = out.replace(/([።.!?፧]|\n)\s*ሌላ ምን ልርዳ(?:ዎት|ህ|ሽ)\s*[?፧]$/u, "$1");
   out = out.trim();
   if (!out) throw new Error("AI returned an empty reply after formatting was removed.");
   if (out.length > 4096) throw new Error("AI reply exceeds Telegram's message limit; no partial reply was sent.");

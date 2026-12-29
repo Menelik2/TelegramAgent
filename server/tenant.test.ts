@@ -26,6 +26,7 @@ function signed(id:number,date=Math.floor(Date.now()/1000)) {
 const nativeFetch=globalThis.fetch;
 let db:PGlite, server:Server, base:string;
 let loseDeliveryResponse = false;
+let missingReceipt = false;
 let delayGate:Promise<void>|undefined;
 let missingResource="";
 let failQueueLookup = false;
@@ -153,7 +154,7 @@ beforeAll(async()=>{
     if(url.pathname.endsWith("getBusinessConnection"))return json({ok:true,result:{id:payload.business_connection_id,user:{id:Number(payload.business_connection_id.slice(1))},is_enabled:!revoked,...(legacyRights ? {can_reply:!revoked&&!readOnly,...(partialRights ? {rights:{}} : {})} : {rights:{can_reply:!revoked&&!readOnly}})}});
     if(url.pathname.endsWith("answerCallbackQuery")) return json({ok:true,result:true});
     if(url.pathname.endsWith("sendMessage")){
-      sent.push(payload); if (loseDeliveryResponse) throw new Error("Lost response"); return json({ok:true,result:{message_id:101}});
+      sent.push(payload); if (loseDeliveryResponse) throw new Error("Lost response"); if (missingReceipt) return json({ok:true,result:{}}); return json({ok:true,result:{message_id:101}});
     }
     throw new Error("Unexpected Telegram method");
   }));
@@ -163,7 +164,7 @@ beforeEach(async()=>{
   await db.exec("truncate tenant_accounts,tenant_connections,tenant_conversations,tenant_messages,tenant_jobs,tenant_daily_usage,tenant_control_updates cascade");
   partialRights=false;legacyRights=false;geminiStatus=200;failQueueLookup=false;missingResource="";delayGate=undefined;vi.mocked(waitUntil).mockClear();vi.stubEnv("TENANT_WORKER_MODE","external");
   vi.stubEnv("TENANT_DAILY_REPLY_LIMIT", "100");
-  loseDeliveryResponse=false;sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
+  missingReceipt=false;loseDeliveryResponse=false;sent=[];revoked=readOnly=brokenStorage=brokenMessageWrites=brokenAccountWrites=brokenJobWrites=brokenConnectionWrites=false;
   unavailableConnections.clear();vi.mocked(isAiConfigured).mockReturnValue(true);vi.stubEnv("CRON_SECRET","x".repeat(40));vi.stubEnv("APP_BASE_URL","https://app.test");vi.stubEnv("VERCEL_URL","");
   vi.mocked(generateReply).mockReset().mockResolvedValue("Test reply");
 });
@@ -225,9 +226,10 @@ describe("opt-in automatic delivery", () => {
     expect(generateReply).toHaveBeenCalledTimes(1);
     expect(sent).toEqual([]);
   });
-  it("does not retry an uncertain Telegram delivery", async () => {
+  it.each(["lost","incomplete"])("does not retry a %s Telegram receipt", async reason => {
     await connect(1); await auto(true); await ingest(1,"301");
-    loseDeliveryResponse=true;
+    loseDeliveryResponse=reason === "lost";
+    missingReceipt=reason === "incomplete";
     const job=await claim(); await processTenantJob(job); await processTenantJob(job);
     expect(sent).toHaveLength(1);
     expect((await db.query("select status from tenant_jobs")).rows).toEqual([{status:"uncertain"}]);

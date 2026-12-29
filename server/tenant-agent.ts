@@ -25,6 +25,13 @@ export async function telegramCall<T>(method: string, payload: unknown): Promise
     });
     const body = await response.json() as { ok?: boolean; result: T };
     if (!response.ok || !body.ok) throw new TelegramOperationError("Telegram rejected the operation.", body.ok === false && response.status < 500);
+    if (method === "sendMessage") {
+      const id = (body.result as { message_id?: number } | null)?.message_id;
+      if (body.ok !== true || typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) {
+        // The request may already have been accepted. Never retry an unknown send.
+        throw new TelegramOperationError("Telegram did not return a valid message receipt.");
+      }
+    }
     return body.result;
   } catch (error) {
     if (error instanceof TelegramOperationError) throw error;

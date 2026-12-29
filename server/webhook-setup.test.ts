@@ -20,6 +20,7 @@ beforeAll(async () => {
     const url = new URL(String(input)); requests.push({ url, init });
     if (url.hostname === "storage.test") {
       if (url.pathname.endsWith("/" + failure?.table)) return json({ code: failure!.code, details: "PRIVATE DATABASE CONTENT", message: "private-key" }, failure!.status);
+      if (url.pathname.endsWith("/tenant_messages") && url.searchParams.get("select") === "created_at") return json([{created_at:"2026-12-08T11:11:00Z"}]);
       if (url.pathname.endsWith("/tenant_jobs") && url.searchParams.get("select") === "created_at") return json([{created_at:"2026-12-08T11:10:00Z"}]);
       return json([]);
     }
@@ -86,6 +87,19 @@ describe("admin webhook setup", () => {
     expect(body.matchesExpected).toBe(true); expect(body.webhook.last_error_date).toBe(lastError.last_error_date);
     const payload = JSON.parse(String(requests.find(r => r.url.pathname.endsWith("/setWebhook"))!.init.body));
     expect(payload.drop_pending_updates).toBe(false); expect(payload.secret_token).toBe("test-secret");
+  });
+  it("checks automatic reply columns and reads only confirmed send timestamps", async () => {
+    vi.stubEnv("MULTI_USER_ENABLED", "true");
+    vi.stubEnv("TENANT_WORKER_MODE", "external");
+    vi.stubEnv("CRON_SECRET", "");
+    const body = await (await request()).json();
+    expect(body.workerWarning).toContain("CRON_SECRET");
+    expect(body.lastAutoReplyAt).toBe("2026-12-08T11:11:00.000Z");
+    const columns = requests.filter(r => r.url.searchParams.get("limit") === "0").map(r => r.url.searchParams.get("select"));
+    expect(columns).toEqual(expect.arrayContaining(["ai_draft","auto_send_since","ai_generated"]));
+    const query = requests.find(r => r.url.searchParams.has("ai_generated"))!.url.searchParams;
+    expect(Object.fromEntries(query)).toEqual({select:"created_at",direction:"eq.outgoing",ai_generated:"eq.true",telegram_id:"gt.0",order:"created_at.desc",limit:"1"});
+    vi.stubEnv("TENANT_WORKER_MODE", "webhook");
   });
   it("reads only the most recent stored message timestamp for private-account delivery checks", async () => {
     vi.stubEnv("MULTI_USER_ENABLED", "true");

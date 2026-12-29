@@ -42,3 +42,15 @@ it("requires dashboard authorization and prevents duplicate requests while busy"
   expect(api).toHaveBeenCalledTimes(1); finish(response({ error: "Temporary failure" }, 503));
   expect(await screen.findByRole("alert")).toBeTruthy();
 });
+
+it.each([null,"2026-12-08T11:11:00Z"])("separates automatic send evidence from incoming delivery (%s)", async lastAutoReplyAt => {
+  const api = vi.fn().mockResolvedValue(response({
+    setup:{ready:true,mode:"private accounts",checks:[]},webhook:{pending_update_count:0},
+    lastBusinessIngestAt:"2026-12-08T11:10:00Z",lastAutoReplyAt,workerWarning:"Check worker configuration."
+  }));
+  render(<WebhookPanel enabled apiRequest={api} readJson={readJson} />);
+  fireEvent.click(screen.getByText("Check delivery"));
+  await screen.findByText(/Last stored incoming/);
+  expect(screen.getByRole("alert").textContent).toContain("Check worker");
+  expect(screen.getByText(lastAutoReplyAt ? /accepted by Telegram/ : /No automatic reply could be verified/)).toBeTruthy();
+});

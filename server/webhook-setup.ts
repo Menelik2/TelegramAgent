@@ -1,3 +1,4 @@
+import { tenantWorkerMode } from "./tenant-worker-config.js";
 import { tenantDb } from "./tenant-store.js";
 
 // Admin-only, read-only checks. No message rows, SQL writes, or Telegram sends.
@@ -38,6 +39,9 @@ export async function inspectWebhookSetup(): Promise<WebhookSetup> {
       ["tenant_accounts", "manual_inbox", chatAi],
       ["tenant_conversations", "owner_id,connection_id,chat_id,ai_allowed", chatAi],
       ["tenant_messages", "id,ai_context", chatAi],
+      ["tenant_messages", "ai_draft", "20261207000000_tenant_reply_drafts.sql"],
+      ["tenant_conversations", "auto_send_since", "20261208000000_tenant_auto_send.sql"],
+      ["tenant_messages", "ai_generated", "20261208000000_tenant_auto_send.sql"],
       ["tenant_ai_credentials", "owner_id", "20261105000000_tenant_ai_credentials.sql"]
     ] : [
       ["telegram_updates", "update_id,payload_hash", "20261026000000_agent_persistence.sql"],
@@ -70,12 +74,25 @@ export async function inspectWebhookSetup(): Promise<WebhookSetup> {
 }
 
 export type TelegramWebhookInfo = { url?: string; pending_update_count?: number; last_error_date?: number; last_error_message?: string };
-// Read only a timestamp. Control claims can precede a failure and are not evidence of message ingestion.
-export async function lastBusinessIngestAt(): Promise<string | null> {
-  if (process.env.MULTI_USER_ENABLED !== "true") return null;
+// Only timestamps, across all accounts. Never return chat IDs or message contents.
+async function latestTimestamp(query: string): Promise<string | null> {
   try {
-    const rows = await tenantDb<Array<{ created_at: string }>>("tenant_jobs?select=created_at&message_id=not.is.null&order=created_at.desc&limit=1");
+    const rows = await tenantDb<Array<{ created_at: string }>>(query + "&order=created_at.desc&limit=1");
     const timestamp = Date.parse(rows[0]?.created_at);
     return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
   } catch { return null; }
+}
+
+export async function deliveryHistory() {
+  if (process.env.MULTI_USER_ENABLED !== "true") return {};
+  const [lastBusinessIngestAt, lastAutoReplyAt] = await Promise.all([
+    latestTimestamp("tenant_jobs?select=created_at&message_id=not.is.null"),
+    latestTimestamp("tenant_messages?select=created_at&direction=eq.outgoing&ai_generated=eq.true&telegram_id=gt.0")
+  ]);
+  const mode = tenantWorkerMode();
+  const workerWarning = mode === "invalid" ? "Set TENANT_WORKER_MODE to webhook or external and redeploy."
+    : mode === "external" && (process.env.CRON_SECRET || "").length < 32
+      ? "External replies require CRON_SECRET of at least 32 characters and a scheduled worker."
+      : undefined;
+  return { lastBusinessIngestAt, lastAutoReplyAt, workerWarning };
 }

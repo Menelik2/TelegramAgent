@@ -2,6 +2,8 @@ import { useState } from "react";
 
 type Check = { name: string; ok: boolean; detail: string };
 type Result = {
+  lastAutoReplyAt?: string | null;
+  workerWarning?: string;
   lastBusinessIngestAt?: string | null;
   error?: string; message?: string; warning?: string; matchesExpected?: boolean; webhookUrl?: string;
   setup?: { ready: boolean; mode: string; checks: Check[] };
@@ -39,6 +41,7 @@ export default function WebhookPanel({ enabled, apiRequest, readJson }: {
       {busy && <p role="status">Checking webhook setup…</p>}
       {result && <div aria-live="polite" style={{ overflowWrap: "anywhere" }}>
         {result.error && <p role="alert">{result.error}</p>}
+        {result.workerWarning && <p role="alert">{result.workerWarning}</p>}
         {result.message && <p>{result.message}</p>}
         {result.setup && <p><b>{result.setup.ready ? "Database read checks passed" : "Setup needs attention"}</b> · {result.setup.mode}</p>}
         {failed.length > 0 && <ul>{failed.map(check => <li key={check.name}><b>{check.name}</b><p>{check.detail}</p></li>)}</ul>}
@@ -48,6 +51,9 @@ export default function WebhookPanel({ enabled, apiRequest, readJson }: {
           {result.matchesExpected === false && <p role="alert">The registered URL differs from this deployment’s expected URL. Confirm APP_BASE_URL, then configure the webhook.</p>}
           <p>Waiting for delivery: {webhook.pending_update_count ?? "Unknown"}</p>
           {Number.isFinite(lastStored) && <p>Last stored incoming business message: <time dateTime={result.lastBusinessIngestAt!}>{new Date(lastStored).toLocaleString()}</time></p>}
+          {result.setup?.mode === "private accounts" && (result.lastAutoReplyAt
+            ? <p>Last recorded automatic reply across all accounts accepted by Telegram: <time dateTime={result.lastAutoReplyAt}>{new Date(result.lastAutoReplyAt).toLocaleString()}</time></p>
+            : <p>No automatic reply could be verified from stored history. Check Reply activity in the affected account.</p>)}
           {newerMessage && <p>A business message reached the database after Telegram reported the error.</p>}
           {webhook.last_error_message && <p>Last error reported by Telegram{webhook.last_error_date ? " · " + new Date(webhook.last_error_date * 1000).toLocaleString() : ""}: {webhook.last_error_message}</p>}
           {!Number.isFinite(lastStored) && result.matchesExpected !== false && <p>Incoming delivery is unverified. Check again after a permitted incoming message.</p>}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Inbox, LockKeyhole, MessageSquare, ShieldCheck, Users } from "lucide-react";
 
 async function readJson(response: Response): Promise<Record<string, any>> {
@@ -49,24 +49,50 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
   const inboxHeading = useRef<HTMLHeadingElement>(null);
   const inboxTrigger = useRef<HTMLButtonElement | null>(null);
   const supportRequest = useRef(0);
+  const [threadOffset, setThreadOffset] = useState<number | null>(null);
+  const [before, setBefore] = useState<string | null>(null);
+  const stream = useRef<HTMLDivElement>(null);
+  const previousHeight = useRef(0);
 
-  const ownerLabel = users.find(user => user.ownerId === viewOwner)?.ownerLabel || (viewOwner === "457983864" ? "Owner inbox" : "Name unavailable");
+  useLayoutEffect(() => {
+    const node = stream.current;
+    if (node) node.scrollTop = node.scrollHeight - previousHeight.current;
+    previousHeight.current = 0;
+  }, [supportMessages]);
+
+  const ownerLabel = users.find(user => user.ownerId === viewOwner)?.ownerLabel || (viewOwner === "457983864" ? "Owner inbox" : "Telegram ID " + viewOwner);
   const selectedThread = threads.find(thread => thread.chat_id === viewChat && thread.connection_id === viewConnection);
 
-  const openSupport = async (ownerId: string) => {
+  const openSupport = async (ownerId: string, offset = 0) => {
     const requestId = ++supportRequest.current;
-    setViewOwner(ownerId);
-    setViewChat("");
-    setViewConnection("");
-    setThreads([]);
-    setSupportMessages([]);
+    if (!offset) {
+      setThreadOffset(null);
+      setOwnerNotice("");
+      setViewOwner(ownerId);
+      setViewChat("");
+      setViewConnection("");
+      setThreads([]);
+      setSupportMessages([]);
+    }
     setSupportError("");
     setSupportLoading(true);
     try {
-      const response = await apiRequest("/api/agent/tenant-inbox/" + encodeURIComponent(ownerId));
+      const response = await apiRequest("/api/agent/tenant-inbox/" + encodeURIComponent(ownerId) + (offset ? "?offset=" + offset : ""));
       const data = await readJson(response);
+      if (requestId !== supportRequest.current) return;
+      if (response.status === 401 || response.status === 403) {
+        setThreads([]);
+        setSupportMessages([]);
+        setThreadOffset(null);
+        setBefore(null);
+      }
       if (!response.ok) throw new Error(data.error || "Access denied.");
-      if (requestId === supportRequest.current) setThreads(data.conversations || []);
+      setThreadOffset(data.nextOffset ?? null);
+      setThreads(previous => {
+        const all: typeof previous = offset ? [...previous, ...(data.conversations || [])] : data.conversations || [];
+        return Array.from(new Map(all.map(item =>
+          [item.connection_id + "~" + item.chat_id, item] as const)).values());
+      });
     } catch (e) {
       if (requestId === supportRequest.current) setSupportError(e instanceof Error ? e.message : "Could not open support inbox.");
     } finally {
@@ -74,15 +100,19 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
     }
   };
 
-  const openThread = async (thread: { connection_id: string; chat_id: string }, ownerId = viewOwner) => {
+  const openThread = async (thread: { connection_id: string; chat_id: string }, ownerId = viewOwner, cursor = "", keepNotice = false) => {
     if (!ownerId) {
       setSupportError("Select an account first.");
       return;
     }
     const requestId = ++supportRequest.current;
+    if (!keepNotice) setOwnerNotice("");
     setViewChat(thread.chat_id);
     setViewConnection(thread.connection_id);
-    setSupportMessages([]);
+    if (!cursor) {
+      setBefore(null);
+      setSupportMessages([]);
+    }
     setSupportError("");
     setSupportLoading(true);
     try {
@@ -92,11 +122,20 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
           "/messages?connection=" +
           encodeURIComponent(thread.connection_id) +
           "&chat=" +
-          encodeURIComponent(thread.chat_id)
+          encodeURIComponent(thread.chat_id) + (cursor ? "&before=" + encodeURIComponent(cursor) : "")
       );
       const data = await readJson(response);
+      if (requestId !== supportRequest.current) return;
+      if (response.status === 401 || response.status === 403) {
+        setThreads([]);
+        setSupportMessages([]);
+        setThreadOffset(null);
+        setBefore(null);
+      }
       if (!response.ok) throw new Error(data.error || "Access denied.");
-      if (requestId === supportRequest.current) setSupportMessages(data.messages || []);
+      setBefore(data.nextBefore ?? null);
+      previousHeight.current = cursor ? stream.current?.scrollHeight || 0 : 0;
+      setSupportMessages(previous => cursor ? [...data.messages, ...previous] : data.messages || []);
     } catch (e) {
       if (requestId === supportRequest.current) setSupportError(e instanceof Error ? e.message : "Could not open messages.");
     } finally {
@@ -123,13 +162,16 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
         method: action === "reply" ? "POST" : "PUT", headers: {"Content-Type":"application/json"},
         body: JSON.stringify({connection:thread.connection_id,chat:thread.chat_id,...(action === "reply" ? {text} : {allowed})})
       });
-      const result = await readJson(response);
+      const result = await readJson(response).catch(error => {
+        if (action === "reply") throw new TypeError("Missing delivery receipt");
+        throw error;
+      });
       if (!response.ok) throw new Error(result.error || "Request failed.");
       if (action === "reply") {
         if (result.sent !== true) throw new Error("Delivery could not be confirmed. Check Telegram before retrying.");
         setDrafts(current => current[key]?.trim() === text ? {...current,[key]:""} : current);
         setOwnerNotice(result.stored === false ? "Reply sent, but its stored copy could not be saved." : "Reply sent.");
-        await openThread(thread, "457983864");
+        await openThread(thread, "457983864", "", true);
       } else {
         if (result.allowed !== allowed || result.chat !== thread.chat_id || result.connection !== thread.connection_id) throw new Error("The setting could not be confirmed. Refresh the inbox.");
         setThreads(current => current.map(item => item.chat_id === thread.chat_id && item.connection_id === thread.connection_id ? {...item,ai_allowed:allowed} : item));
@@ -243,10 +285,12 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
                   <button className="support-thread" aria-current={selected || undefined}
                     key={thread.connection_id + "~" + thread.chat_id} disabled={ownerBusy} onClick={() => void openThread(thread)}>
                     <MessageSquare size={16} aria-hidden />
-                    <span><b>{thread.contact_label || "Unnamed contact"}</b><small>{new Date(thread.last_at).toLocaleDateString()}</small></span>
+                    <span><b>{thread.contact_label || "Chat " + thread.chat_id}</b><small>{new Date(thread.last_at).toLocaleDateString()}</small></span>
                   </button>
                 );
               })}
+              {threadOffset !== null && <button className="secondary-button compact" disabled={ownerBusy || supportLoading}
+                onClick={() => void openSupport(viewOwner, threadOffset)}>Load more conversations</button>}
               {!threads.length && !supportLoading && !supportError && (
                 <p className="support-placeholder">No stored conversations.</p>
               )}
@@ -262,11 +306,11 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
                     setSupportError("");
                     setSupportLoading(false);
                   }}><ArrowLeft size={15} aria-hidden /> Conversations</button>
-                  <h3>{selectedThread?.contact_label || "Unnamed contact"}</h3>
+                  <h3>{selectedThread?.contact_label || "Chat " + viewChat}</h3>
                   {ownerOnly && <button className="secondary-button compact" disabled={ownerBusy || supportLoading || selectedThread?.ai_allowed == null} onClick={() => void changeOwner("ai")}>{selectedThread?.ai_allowed ? "Pause AI" : "Allow AI"}</button>}
                 </div>
               )}
-              {supportLoading ? (
+              {supportLoading && !supportMessages.length ? (
                 <p role="status" className="support-placeholder">Loading {viewChat ? "messages" : "conversations"}…</p>
               ) : supportError ? (
                 <div className="support-placeholder" role="alert">
@@ -276,7 +320,11 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
                     : openSupport(viewOwner))}>Retry</button>
                 </div>
               ) : viewChat && supportMessages.length ? (
-                <div className="message-stream support-messages" tabIndex={0} aria-label="Stored messages">
+                <div ref={stream} className="message-stream support-messages" tabIndex={0} aria-label="Stored messages">
+                  {before && <button className="secondary-button compact" disabled={ownerBusy || supportLoading}
+                    onClick={() => void openThread({chat_id:viewChat, connection_id:viewConnection}, viewOwner, before)}>
+                    {supportLoading ? "Loading…" : "Load older messages"}
+                  </button>}
                   {supportMessages.map((message) => (
                     <div className={`message-row ${message.direction === "outgoing" ? "outgoing" : ""}`} key={message.id}>
                       <div className={`bubble ${message.direction === "outgoing" ? "bubble-ai" : "bubble-them"}`}>
@@ -295,10 +343,10 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
               )}
               {ownerOnly && viewChat && <>
                 {ownerNotice && <p role="status">{ownerNotice}</p>}
-                <form onSubmit={event => { event.preventDefault(); void changeOwner("reply"); }}>
+                <form className="owner-composer" onSubmit={event => { event.preventDefault(); void changeOwner("reply"); }}>
                   <label htmlFor="owner-inbox-reply">Manual reply</label>
                   <textarea id="owner-inbox-reply" className="form-control" maxLength={4096} disabled={ownerBusy} value={drafts[viewConnection + "~" + viewChat] || ""} onChange={event => setDrafts(current => ({...current,[viewConnection + "~" + viewChat]:event.target.value}))} />
-                  <button type="submit" disabled={ownerBusy || supportLoading || !(drafts[viewConnection + "~" + viewChat] || "").trim()}>{ownerBusy ? "Saving…" : "Send reply"}</button>
+                  <button className="primary-button compact" type="submit" disabled={ownerBusy || supportLoading || Boolean(supportError) || !(drafts[viewConnection + "~" + viewChat] || "").trim()}>{ownerBusy ? "Saving…" : "Send reply"}</button>
                 </form>
               </>}
             </div>
@@ -330,12 +378,12 @@ function TenantUsersPanel({ apiRequest, sharedOnly = false, ownerOnly = false }:
               <Users size={18} />
             </div>
             <div className="tenant-user-details">
-              <b>{user.ownerLabel || (sharedOnly || user.adminInboxAccess ? "Name unavailable" : `Telegram ID ${user.ownerId}`)}</b>
+              <b>{user.ownerLabel || `Telegram ID ${user.ownerId}`}</b>
               <span>Registered {user.registeredAt ? new Date(user.registeredAt).toLocaleDateString() : "—"}</span>
             </div>
             <div className="tenant-user-status">
               <span className={user.automationEnabled ? "permission-chip enabled" : "permission-chip"}>
-                {user.automationEnabled ? "AI drafts on" : "Paused"}
+                {user.automationEnabled ? "Auto-replies on" : "Paused"}
               </span>
               <span>
                 {user.readyConnections}/{user.connections} ready

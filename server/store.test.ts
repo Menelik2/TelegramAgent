@@ -45,3 +45,21 @@ describe("agent store", () => {
   });
 
 });
+
+it("requires a matching Supabase receipt before reporting AI settings saved", async () => {
+  vi.stubEnv("SUPABASE_URL", "https://storage.test");
+  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "test-key");
+  const settings = {provider:"gemini" as const,model:"gemini-3.5-flash-lite",fallbackEnabled:true};
+  const row = {id:1,provider:settings.provider,model:settings.model,fallback_enabled:true};
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([{...row,fallback_enabled:false}]))
+    .mockResolvedValueOnce(Response.json([row])));
+  try {
+    vi.resetModules();
+    const {saveAiRuntimeSettings} = await import("./store.js");
+    await expect(saveAiRuntimeSettings(settings)).rejects.toThrow(/did not confirm/);
+    await expect(saveAiRuntimeSettings(settings)).rejects.toThrow(/did not confirm/);
+    await expect(saveAiRuntimeSettings(settings)).resolves.toMatchObject(settings);
+  } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+});

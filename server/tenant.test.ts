@@ -503,6 +503,19 @@ describe("automatic reply activation",()=>{
     const response=await request("/settings",1,"PUT",{tone:"polite",language:"Amharic"});
     expect(response.status).toBe(200);expect((await response.json()).account).toMatchObject({enabled:true,tone:"polite",language:"Amharic"});
   });
+  it("detects missing automatic delivery storage before enabling an account", async () => {
+    await connect(1, false);
+    await db.exec("alter table tenant_conversations rename column auto_send_since to unavailable_since");
+    try {
+      await tenantControls("1", "/enable");
+      expect(sent[0].text).toContain("20261208000000_tenant_auto_send.sql");
+      const profile = await (await request("/me")).json();
+      expect(profile.draftStorageReady).toBe(false);
+      expect(profile.account.enabled).toBe(false);
+    } finally {
+      await db.exec("alter table tenant_conversations rename column unavailable_since to auto_send_since");
+    }
+  });
   it("identifies the missing draft migration for Telegram commands and buttons", async () => {
     await connect(1, false);
     await db.exec("alter table tenant_messages rename column ai_draft to unavailable_draft");
@@ -592,9 +605,9 @@ describe("private /dashboard flow",()=>{
   it("shows saved status and a signed-in Mini App button from /dashboard",async()=>{
     await connect(1);
     await tenantWebhook({update_id:500,message:{chat:{type:"private",id:1},from:{id:1},text:"/dashboard@TestBot"}});
-    expect(sent[0]).toMatchObject({chat_id:"1",text:expect.stringContaining("AI drafts: on"),reply_markup:{inline_keyboard:expect.arrayContaining([
+    expect(sent[0]).toMatchObject({chat_id:"1",text:expect.stringContaining("Automatic replies: on"),reply_markup:{inline_keyboard:expect.arrayContaining([
       [{text:"Open my dashboard",web_app:{url:"https://app.test/dashboard"}}],
-      [{text:"Pause AI drafting",callback_data:"tenant:pause"}]
+      [{text:"Pause automatic replies",callback_data:"tenant:pause"}]
     ])}});
     expect(JSON.stringify(sent[0])).not.toContain('tenant:enable');
   });
@@ -607,7 +620,7 @@ describe("private /dashboard flow",()=>{
     expect(JSON.stringify(sent[0])).toContain('tenant:enable');
     await tenantWebhook({update_id:501,callback_query:{id:"enable-from-dashboard",from:{id:1},message:{chat:{type:"private",id:1}},data:"tenant:enable"}});
     await tenantControls("1","/dashboard");
-    expect(sent[2].text).toContain("AI drafts: on");
+    expect(sent[2].text).toContain("Automatic replies: on");
   });
 });
 
@@ -629,6 +642,45 @@ describe("automatic webhook worker",()=>{
     expect((await webhook(incoming())).status).toBe(200);
     await finish();
     expect(sent.map(entry=>entry.text)).toEqual(["Test reply"]);
+  });
+  it("preserves a chat pause across account pause and resume", async () => {
+    await connect(1);
+    expect((await request("/inbox/ai",1,"PUT",{connection:"c1",chat:"42",allowed:false})).status).toBe(200);
+    expect((await request("/automation",1,"PUT",{enabled:false})).status).toBe(200);
+    expect((await request("/automation",1,"PUT",{enabled:true})).status).toBe(200);
+    expect(await tenantWebhook(incoming())).toBe(false);
+    expect((await db.query("select ai_allowed from tenant_conversations")).rows).toEqual([{ai_allowed:false}]);
+  });
+  it("recovers from a temporary Telegram lookup failure before delivering once", async () => {
+    await connect(1);
+    vi.mocked(fetch).mockResolvedValueOnce(json({ok:false},503));
+    expect(await tenantWebhook(incoming())).toBe(true);
+    await db.exec("update tenant_jobs set available_at=now()");
+    await processTenantJob(await claim());
+    expect(sent.map(message => message.text)).toEqual(["Test reply"]);
+  });
+  it("pages through the owner inbox and older messages with stable boundaries", async () => {
+    vi.stubEnv("DASHBOARD_API_TOKEN","test-dashboard");
+    await connect(457983864);
+    await db.exec(`
+      insert into tenant_conversations(owner_id,connection_id,chat_id,last_at)
+      select '457983864','c457983864',n::text,now()-interval '1 day' from generate_series(100,150) n;
+      insert into tenant_messages(owner_id,connection_id,chat_id,direction,body)
+      select '457983864','c457983864','42','incoming','body-'||n from generate_series(1,52) n;`);
+    const get = (suffix:string) => nativeFetch(base+"/api/agent/tenant-inbox/457983864"+suffix,{headers:{"x-dashboard-token":"test-dashboard"}});
+    const first = await (await get("")).json();
+    const second = await (await get("?offset="+first.nextOffset)).json();
+    expect(first.conversations).toHaveLength(50);
+    expect(second.conversations).toHaveLength(2);
+    expect(new Set([...first.conversations,...second.conversations].map(c=>c.chat_id)).size).toBe(52);
+    const path = "/messages?connection=c457983864&chat=42";
+    const recent = await (await get(path)).json();
+    const older = await (await get(path+"&before="+recent.nextBefore)).json();
+    expect(recent.messages[0].body).toBe("body-3");
+    expect(older.messages.map((m:{body:string})=>m.body)).toEqual(["body-1","body-2"]);
+    expect(older.nextBefore).toBeNull();
+    expect((await get(path+"&before=bad")).status).toBe(400);
+    expect((await get("?offset=-1")).status).toBe(400);
   });
   it("automatically allows and replies to a new chat for an opted-in account", async () => {
     vi.stubEnv("TENANT_WORKER_MODE", "webhook"); await connect(1, true, false);

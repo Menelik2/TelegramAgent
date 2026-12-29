@@ -200,4 +200,8 @@ it("explains fallback availability and saves the selected setting", async () => 
   click("Save AI settings");
   await screen.findByText("AI provider settings saved.");
   expect(saved).toMatchObject({provider:"gemini",fallbackEnabled:true});
+  fireEvent.click(fallback);
+  expect(screen.queryByText("AI provider settings saved.")).toBeNull();
+  click("Test model");
+  await screen.findByText("Model test could not be confirmed.");
 });

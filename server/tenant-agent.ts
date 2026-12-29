@@ -39,7 +39,13 @@ function connectionCanReply(connection: BusinessConnection): boolean {
     : connection.can_reply === true;
 }
 async function syncConnection(id: string): Promise<BusinessConnection> {
-  const connection = await telegramCall<BusinessConnection>("getBusinessConnection", { business_connection_id: id });
+  const read = () => telegramCall<BusinessConnection>("getBusinessConnection", { business_connection_id: id });
+  const connection = await read().catch(async error => {
+    // Only repeat an idempotent lookup on network or server failure.
+    if (!(error instanceof TelegramOperationError) || error.rejected) throw error;
+    await delay(500, undefined, { signal: operationSignal(2000) });
+    return read();
+  });
   if (connection?.id !== id || !Number.isSafeInteger(connection.user?.id) || connection.user.id < 1) throw new TelegramOperationError("Invalid Business connection.");
   await tenantDb("rpc/tenant_connect", "POST", { p_owner: String(connection.user.id), p_connection: id, p_enabled: connection.is_enabled === true, p_reply: connectionCanReply(connection) });
   return connection;
@@ -82,12 +88,12 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   if (input.tone !== undefined) patch.tone = input.tone;
   if (input.language !== undefined) patch.language = input.language;
   if (input.enabled === true) {
-    if (!current.consent_at && input.consent !== true) throw new TenantActivationError(400, "consent_required", "Agree to AI processing before enabling AI drafts.");
+    if (!current.consent_at && input.consent !== true) throw new TenantActivationError(400, "consent_required", "Agree to AI processing before enabling automatic replies.");
     try {
       await requireTenantDraftStorage();
     } catch (error) {
       if (error instanceof TenantSchemaError) throw error;
-      throw new TenantActivationError(503, "draft_storage_unavailable", "AI draft storage could not be reached. Ask the operator to check the Supabase connection, then retry /enable.");
+      throw new TenantActivationError(503, "draft_storage_unavailable", "Reply storage could not be reached. Ask the operator to check the Supabase connection, then retry /enable.");
     }
     const connections = await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner));
     if (!connections.length) throw new TenantActivationError(409, "connection_required", "Connect this bot in Telegram’s Business/Secretary settings, select your chats and allow replies. Then try enabling again.");
@@ -118,7 +124,8 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   const accounts = await tenantDb<TenantAccount[]>("tenant_accounts?owner_id=" + eq(owner), "PATCH", patch);
   if (!accounts[0]) throw new Error("Account settings could not be saved.");
   let warning: string | undefined;
-  if (input.enabled === true && !current.enabled) {
+  // A global resume must preserve the owner's per-chat pauses.
+  if (input.enabled === true && !current.enabled && !current.consent_at) {
     try {
       const skipped = await enableExistingChats(owner);
       if (skipped) warning = `Automatic replies are on. ${skipped} chats could not be enabled because reply access is unavailable; check Telegram connection permissions.`;
@@ -128,7 +135,7 @@ export async function saveTenantSettings(owner: string, input: { enabled?: boole
   }
   if (input.enabled === false) {
     try { await tenantDb(`tenant_jobs?owner_id=${eq(owner)}&status=in.(pending,processing)`, "PATCH", { status: "cancelled" }); }
-    catch { warning = "AI drafting is paused, but queued-job cancellation could not be confirmed. Retry Pause before enabling again."; }
+    catch { warning = "Automatic replies are paused, but queued-job cancellation could not be confirmed. Retry Pause before enabling again."; }
   }
   return { account: accounts[0], warning };
 }
@@ -141,25 +148,25 @@ export async function tenantControls(owner: string, text: string): Promise<void>
     await tenantDb("rpc/tenant_register", "POST", { p_owner: owner });
   }
   const command = text.trim().split(/\s+/)[0].split("@")[0].toLowerCase();
-  let response = "Your private AI agent\n\n1. Connect this bot to your account using Telegram’s connected Business/Secretary bot settings. Choose the chats it may access and allow replies. Open /dashboard to set up a manual inbox.\n2. Send /enable to consent to AI processing and enable automatic replies. New eligible chats receive replies automatically. Approved incoming message text is sent to the configured AI provider and stored for up to 7 days while the worker runs, or until you clear it sooner.\n\n/pause — pause AI drafting\n/status — connection status\n/dashboard — private web dashboard\n/clearhistory — clear your stored copies\n\nStarting this bot alone does not give it access to your inbox.";
+  let response = "Your private AI agent\n\n1. Connect this bot to your account using Telegram’s connected Business/Secretary bot settings. Choose the chats it may access and allow replies. Open /dashboard to set up a manual inbox.\n2. Send /enable to consent to AI processing and enable automatic replies. New eligible chats receive replies automatically. Approved incoming message text is sent to the configured AI provider and stored for up to 7 days while the worker runs, or until you clear it sooner.\n\n/pause — pause automatic replies\n/status — connection status\n/dashboard — private web dashboard\n/clearhistory — clear your stored copies\n\nStarting this bot alone does not give it access to your inbox.";
   if (command === "/enable") {
     try {
-      await saveTenantSettings(owner, { enabled: true, consent: true });
-      response = "Automatic replies enabled for new eligible chats. Open /dashboard to allow existing chats and review reply activity. /pause stops automatic replies.";
+      const result = await saveTenantSettings(owner, { enabled: true, consent: true });
+      response = result.warning || "Automatic replies enabled for new eligible chats. Open /dashboard to allow existing chats and review reply activity. /pause stops automatic replies.";
     } catch (error) {
       response = error instanceof TenantActivationError || error instanceof TenantSchemaError
         ? error.message
-        : "Could not confirm AI draft settings were saved. Use /status to check, then retry /enable. If this continues, contact the operator.";
+        : "Could not confirm automatic reply settings were saved. Use /status to check, then retry /enable. If this continues, contact the operator.";
     }
   } else if (command === "/pause") {
     try {
       const result = await saveTenantSettings(owner, { enabled: false });
-      response = result.warning || "AI drafting paused.";
-    } catch { response = "Could not confirm AI drafting was paused. Retry /pause or disconnect the bot in Telegram to revoke its access."; }
+      response = result.warning || "Automatic replies paused.";
+    } catch { response = "Could not confirm automatic replies were paused. Retry /pause or disconnect the bot in Telegram to revoke its access."; }
   } else if (command === "/status") {
     const account = await tenantAccount(owner);
     const connections = await tenantDb<TenantConnection[]>("tenant_connections?owner_id=" + eq(owner));
-    response = `AI drafts: ${account.enabled ? "on" : "off"}. Saved connections: ${connections.length}. Permissions are checked again before every reply. Use /dashboard to review your inbox.`;
+    response = `Automatic replies: ${account.enabled ? "on" : "off"}. Saved connections: ${connections.length}. Permissions are checked again before every reply. Use /dashboard to review your inbox.`;
   } else if (command === "/clearhistory") {
     if (text.trim().toLowerCase() === "/clearhistory confirm") {
       const count = await tenantDb<number>("rpc/tenant_clear_history", "POST", { p_owner: owner });
@@ -169,14 +176,14 @@ export async function tenantControls(owner: string, text: string): Promise<void>
   const account = await tenantAccount(owner);
   const dashboardUrl = tenantDashboardUrl();
   if (command === "/dashboard") {
-    response = `Your private dashboard\n\nAI drafts: ${account.enabled ? "on" : "paused"}.\nUse the buttons below to control AI drafting for your selected Telegram chats.`;
+    response = `Your private dashboard\n\nAutomatic replies: ${account.enabled ? "on" : "paused"}.\nUse the buttons below to control automatic replies for your selected Telegram chats.`;
     if (!account.consent_at) response += "\n\nEnable AI (consent) agrees to send selected incoming message text to the configured AI provider and store copies for up to 7 days while the worker runs, or until you clear them sooner. Connect the bot and allow replies in Telegram first.";
     response += dashboardUrl
       ? "\n\nOpen my dashboard shows your private inbox, preferences and reply jobs. Telegram signs you in automatically."
       : "\n\nThe web dashboard URL is not configured. You can still use these Telegram controls. Ask the operator to configure the HTTPS dashboard address.";
   }
   const controls: Array<Array<Record<string, unknown>>> = [
-    [account.enabled ? { text: "Pause AI drafting", callback_data: "tenant:pause" } : { text: "Enable AI (consent)", callback_data: "tenant:enable" }],
+    [account.enabled ? { text: "Pause automatic replies", callback_data: "tenant:pause" } : { text: "Enable AI (consent)", callback_data: "tenant:enable" }],
     [{ text: "Status", callback_data: "tenant:status" }, { text: "Clear copies…", callback_data: "tenant:clearhistory" }]
   ];
   if (dashboardUrl) controls.unshift([{ text: "Open my dashboard", web_app: { url: dashboardUrl } }]);

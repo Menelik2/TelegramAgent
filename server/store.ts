@@ -397,9 +397,15 @@ export async function saveAiRuntimeSettings(settings: AiRuntimeSettings): Promis
     if (/does not exist|relation|404|PGRST/i.test(detail) || response.status === 404) {
       throw new Error("AI settings table or model constraint is missing/outdated. Run the latest migration in supabase/migrations in Supabase SQL Editor.");
     }
-    throw new Error("Could not save AI model settings." + (detail ? " " + detail.slice(0, 120) : ""));
+    throw new Error("Could not save AI model settings.");
   }
-  return { ...settings, updatedAt: new Date().toISOString() };
+  const rows = await response.json().catch(() => null);
+  const saved = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  if (saved?.id !== 1 || saved.provider !== settings.provider || saved.model !== settings.model ||
+      saved.fallback_enabled !== settings.fallbackEnabled) {
+    throw new Error("Supabase did not confirm the AI settings. Refresh to check the saved values.");
+  }
+  return { ...settings, updatedAt: saved.updated_at };
 }
 
 export async function listDashboardOwnerIds(): Promise<string[]> {

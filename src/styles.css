@@ -962,3 +962,12 @@ a { color: var(--brand-soft); }
 .provider-fallback span { min-width: 0; }
 .provider-fallback b, .provider-fallback small { display: block; }
 .provider-fallback small { margin-top: 5px; color: var(--text-muted); line-height: 1.5; }
+
+.support-chat-heading, .owner-composer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.support-chat-heading h3 { flex: 1 1 120px; }
+.owner-composer { padding: 16px; border-top: 1px solid var(--border); }
+.owner-composer textarea { width: 100%; min-height: 84px; resize: vertical; }
+.owner-composer button { margin-left: auto; }
+.support-content > [role="status"] { padding-inline: 16px; }
+.support-messages > button { flex-shrink: 0; align-self: center; }
+.support-threads > .secondary-button { margin: 12px; }

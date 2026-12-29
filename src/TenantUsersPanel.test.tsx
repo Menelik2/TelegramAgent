@@ -33,10 +33,10 @@ it("opens a shared inbox for reading and returns focus to the account", async ()
   expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Stored inbox" }));
   expect(screen.getByRole("region", {name:"Stored inbox for @shared_owner"})).toBeTruthy();
   expect(screen.queryByText(/Telegram ID 42/)).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: /Unnamed contact/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Chat 77/ }));
   expect(await screen.findByText("Stored message")).toBeTruthy();
-  expect(screen.getByRole("heading", {name:"Unnamed contact"})).toBeTruthy();
-  expect(screen.queryByText(/Chat 77/)).toBeNull();
+  expect(screen.getByRole("heading", {name:"Chat 77"})).toBeTruthy();
+
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Back to accounts" }));
   expect(screen.queryByText("Stored message")).toBeNull();
@@ -51,7 +51,7 @@ it("opens the designated owner inbox even when the account is absent from the fi
     throw new Error("Unexpected request");
   });
   render(<TenantUsersPanel ownerOnly apiRequest={apiRequest} />);
-  fireEvent.click(await screen.findByRole("button",{name:/Unnamed contact/}));
+  fireEvent.click(await screen.findByRole("button",{name:/Chat 77/}));
   expect(await screen.findByText("Owner message")).toBeTruthy();
   fireEvent.click(screen.getByRole("button",{name:"Refresh"}));
   expect(await screen.findByText("Owner message")).toBeTruthy();
@@ -66,7 +66,7 @@ it("sends replies and changes AI only in the owner inbox", async () => {
     throw new Error("Unexpected request");
   });
   render(<TenantUsersPanel ownerOnly apiRequest={apiRequest}/>);
-  fireEvent.click(await screen.findByRole("button",{name:/Unnamed contact/}));
+  fireEvent.click(await screen.findByRole("button",{name:/Chat 77/}));
   const input = await screen.findByLabelText("Manual reply");
   fireEvent.change(input,{target:{value:"Hello"}});
   fireEvent.click(screen.getByRole("button",{name:"Send reply"}));
@@ -85,10 +85,29 @@ it("preserves an owner reply and warns when the delivery response is lost", asyn
     throw new Error("Unexpected request");
   });
   render(<TenantUsersPanel ownerOnly apiRequest={apiRequest}/>);
-  fireEvent.click(await screen.findByRole("button",{name:/Unnamed contact/}));
+  fireEvent.click(await screen.findByRole("button",{name:/Chat 77/}));
   const input = await screen.findByLabelText("Manual reply") as HTMLTextAreaElement;
   fireEvent.change(input,{target:{value:"Pending message"}});
   fireEvent.click(screen.getByRole("button",{name:"Send reply"}));
   await screen.findByText(/Check Telegram before retrying/);
   expect(input.value).toBe("Pending message");
+});
+
+it("loads a second conversation page and prepends older messages without losing recent ones", async () => {
+  const apiRequest = vi.fn(async (path:string) => {
+    if (path.includes("/messages?")) {
+      const older = path.endsWith("&before=51");
+      return Response.json({messages:[{id:older ? 50 : 51,body:older ? "Older" : "Recent",direction:"incoming",created_at:"2026-12-07"}],nextBefore:older ? null : "51"});
+    }
+    const second = path.endsWith("?offset=50");
+    return Response.json({conversations:[{chat_id:second ? "88" : "77",contact_label:second ? "@second" : "@first",connection_id:"c1",last_at:"2026-12-07"}],nextOffset:second ? null : 50});
+  });
+  render(<TenantUsersPanel ownerOnly apiRequest={apiRequest}/>);
+  fireEvent.click(await screen.findByText("Load more conversations"));
+  fireEvent.click(await screen.findByText("@second"));
+  fireEvent.click(await screen.findByText("Load older messages"));
+  await screen.findByText("Older");
+  expect(screen.getByLabelText("Stored messages").textContent).toMatch(/Older.*Recent/);
+  expect(screen.getByText("@first")).toBeTruthy();
+  expect(screen.queryByText("Load older messages")).toBeNull();
 });

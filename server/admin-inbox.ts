@@ -18,20 +18,22 @@ async function adminInboxAudit(ownerId: string, action: string): Promise<void> {
   try { await tenantDb("tenant_admin_inbox_audit", "POST", { owner_id: ownerId, action }); } catch { /* best-effort */ }
 }
 
-/** Read-only support inbox for accounts that granted admin_inbox_access. */
+/** Owner controls and read-only access to explicitly shared inboxes. */
 export function registerAdminInboxRoutes(app: express.Application): void {
   app.get("/api/agent/tenant-inbox/:ownerId", rateLimit({ name: "admin-tenant-inbox", limit: 30, windowMs: 60_000 }), async (req, res) => {
     const id = req.params.ownerId;
+    const offset = Number(req.query.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return res.status(400).json({ error: "Invalid inbox page." });
     if (!multiUserEnabled() || !validTenantOwner(id)) return res.status(400).json({ ok: false, error: "Invalid account." });
     try {
       if (!(await adminInboxConsent(id))) return res.status(403).json({ ok: false, error: "The account owner has not granted administrator inbox access. Ask them to enable support access in their private dashboard." });
       // Read compatible rows even on older schemas, and expose only shared thread metadata.
-      const rows = await tenantDb<Array<{ connection_id: string; chat_id: string; last_at: string; contact_label?: string | null; ai_allowed?: boolean }>>(`tenant_conversations?owner_id=eq.${encodeURIComponent(id)}&order=last_at.desc&limit=50`);
-      const conversations = rows.map(({ connection_id, chat_id, last_at, contact_label, ai_allowed }) => ({
+      const rows = await tenantDb<Array<{ connection_id: string; chat_id: string; last_at: string; contact_label?: string | null; ai_allowed?: boolean }>>(`tenant_conversations?owner_id=eq.${encodeURIComponent(id)}&order=last_at.desc,connection_id.asc,chat_id.asc&limit=51&offset=${offset}`);
+      const conversations = rows.slice(0, 50).map(({ connection_id, chat_id, last_at, contact_label, ai_allowed }) => ({
         connection_id, chat_id, last_at, contact_label: contact_label || null, ...(id === dashboardOwnerInboxId ? { ai_allowed: ai_allowed ?? null } : {})
       }));
       await adminInboxAudit(id, "conversations");
-      return res.json({ ok: true, conversations, canSend: false });
+      return res.json({ ok: true, conversations, nextOffset: rows.length > 50 ? offset + 50 : null, canSend: id === dashboardOwnerInboxId });
     } catch (error) {
       return res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Support inbox is unavailable. Check multi-user migrations." });
     }
@@ -39,17 +41,22 @@ export function registerAdminInboxRoutes(app: express.Application): void {
 
   app.get("/api/agent/tenant-inbox/:ownerId/messages", rateLimit({ name: "admin-tenant-messages", limit: 30, windowMs: 60_000 }), async (req, res) => {
     const id = req.params.ownerId;
+    const before = String(req.query.before ?? "");
+    if (before && (!/^[1-9]\d{0,18}$/.test(before) || BigInt(before) > 9223372036854775807n)) {
+      return res.status(400).json({ error: "Invalid message page." });
+    }
     const connection = String(req.query.connection || ""), chat = String(req.query.chat || "");
     if (!multiUserEnabled() || !validTenantOwner(id) || !connection || connection.length > 256 || !/^-?[0-9]{1,22}$/.test(chat)) {
       return res.status(400).json({ ok: false, error: "Invalid conversation." });
     }
     try {
       if (!(await adminInboxConsent(id))) return res.status(403).json({ ok: false, error: "The account owner has not granted administrator inbox access." });
-      const messages = await tenantDb<Array<{ id: number; body: string; direction: string; created_at: string }>>(
-        `tenant_messages?select=id,body,direction,created_at&owner_id=eq.${encodeURIComponent(id)}&connection_id=eq.${encodeURIComponent(connection)}&chat_id=eq.${encodeURIComponent(chat)}&order=created_at.desc,id.desc&limit=50`
+      const rows = await tenantDb<Array<{ id: number; body: string; direction: string; created_at: string }>>(
+        `tenant_messages?select=id,body,direction,created_at&owner_id=eq.${encodeURIComponent(id)}&connection_id=eq.${encodeURIComponent(connection)}&chat_id=eq.${encodeURIComponent(chat)}${before ? `&id=lt.${before}` : ""}&order=id.desc&limit=51`
       );
       await adminInboxAudit(id, "messages");
-      return res.json({ ok: true, messages: messages.reverse(), canSend: false });
+      const messages = rows.slice(0, 50).reverse();
+      return res.json({ ok: true, messages, nextBefore: rows.length > 50 ? String(messages[0].id) : null, canSend: id === dashboardOwnerInboxId });
     } catch (error) {
       return res.status(503).json({ ok: false, error: error instanceof Error ? error.message : "Support messages are unavailable. Check the migration." });
     }

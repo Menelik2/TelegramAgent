@@ -16,7 +16,7 @@ export class TenantSchemaError extends Error {
   }
 }
 function schemaMigration(path: string, code: string): string {
-  if (path.startsWith("rpc/tenant_set_auto_send") || path.startsWith("rpc/tenant_claim_auto_send") || path.startsWith("rpc/tenant_complete_auto_send")) return "20261208000000_tenant_auto_send.sql";
+  if (path.includes("auto_send_since") || path.includes("ai_generated") || path.startsWith("rpc/tenant_set_auto_send") || path.startsWith("rpc/tenant_claim_auto_send") || path.startsWith("rpc/tenant_complete_auto_send")) return "20261208000000_tenant_auto_send.sql";
   if (path.startsWith("tenant_accounts?") && path.includes("admin_inbox_access") && ["42703", "PGRST204"].includes(code)) {
     return "20261105000000_admin_inbox_consent.sql";
   }
@@ -74,7 +74,11 @@ export async function tenantFinish(job: TenantJob, status: string): Promise<void
   await tenantDb("tenant_jobs?owner_id=" + eq(job.owner_id) + "&update_id=" + eq(job.update_id) + "&status=eq.processing", "PATCH", { status });
 }
 
-/** Check the draft schema without accessing any stored messages. */
+/** Check both generations of reply storage without fetching private rows. */
 export function requireTenantDraftStorage(): Promise<unknown> {
-  return tenantDb("tenant_messages?select=ai_draft&id=is.null&limit=1");
+  return Promise.all([
+    tenantDb("tenant_messages?select=ai_draft&id=is.null&limit=1"),
+    tenantDb("tenant_messages?select=ai_generated&id=is.null&limit=1"),
+    tenantDb("tenant_conversations?select=auto_send_since&owner_id=is.null&limit=1")
+  ]);
 }

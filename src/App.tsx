@@ -333,6 +333,9 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
       });
       const data = await readJson(response);
       if (!response.ok) throw new Error(data.error || "AI model request failed.");
+      const confirmed = test ? data.tested === true && data.provider === aiProvider && data.model === aiModel
+        : data.settings?.provider === aiProvider && data.settings?.model === aiModel && data.settings?.fallbackEnabled === aiFallbackEnabled;
+      if (!confirmed) throw new Error(test ? "Model test could not be confirmed." : "Saved settings could not be confirmed. Refresh to check them.");
       setAiActionResult({error: false, text: test ? "Model test passed." : "AI provider settings saved."});
     } catch (error) { setAiActionResult({error: true, text: error instanceof Error ? error.message : "AI model request failed."}); }
     finally { setAiSettingsLoading(false); }
@@ -427,15 +430,15 @@ function AdminWorkspace({ dashboardToken, applyToken, page, setPage }: {
             <div className="panel-heading"><div><h3>AI provider & model</h3><p>{aiSettingsLoading ? "Loading…" : "Choose the model that writes automatic replies."}</p></div></div>
             {aiSettingsError && <p role="alert">{aiSettingsError}</p>}
             <label className="field-label" htmlFor="ai-provider">AI provider</label>
-            <select id="ai-provider" className="form-control" value={aiProvider} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onChange={e => { const next = e.target.value as "gemini" | "openai"; setAiProvider(next); setAiModel(next === "openai" ? "gpt-4o-mini" : "gemini-3.5-flash-lite"); }}>
+            <select id="ai-provider" className="form-control" value={aiProvider} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onChange={e => { setAiActionResult(null); const next = e.target.value as "gemini" | "openai"; setAiProvider(next); setAiModel(next === "openai" ? "gpt-4o-mini" : "gemini-3.5-flash-lite"); }}>
               {(aiProviders.length ? aiProviders : [{id:"gemini",label:"Google Gemini",configured:true,models:["gemini-3.5-flash-lite"]},{id:"openai",label:"OpenAI",configured:false,models:["gpt-4o-mini","gpt-4o"]}]).map(p => <option key={p.id} value={p.id} disabled={!p.configured}>{p.label}{p.configured ? "" : " (API key missing)"}</option>)}
             </select>
             <label className="field-label" htmlFor="ai-model">Model</label>
-            <select id="ai-model" className="form-control" value={aiModel} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onChange={e => setAiModel(e.target.value)}>
+            <select id="ai-model" className="form-control" value={aiModel} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError)} onChange={e => { setAiActionResult(null); setAiModel(e.target.value); }}>
               {(aiProviders.find(p => p.id === aiProvider)?.models || (aiProvider === "openai" ? ["gpt-4o-mini","gpt-4o"] : ["gemini-3.5-flash-lite"])).map(model => <option key={model} value={model}>{model}</option>)}
             </select>
             <label className="toggle-row provider-fallback" style={{ marginTop: 12 }}>
-              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError) || (!aiFallbackEnabled && aiProvider !== "openai" && !aiProviders.some(p => p.id !== aiProvider && p.configured))} onChange={e => setAiFallbackEnabled(e.target.checked)} />
+              <input type="checkbox" checked={aiFallbackEnabled} disabled={!dashboardToken || aiSettingsLoading || Boolean(aiSettingsError) || (!aiFallbackEnabled && aiProvider !== "openai" && !aiProviders.some(p => p.id !== aiProvider && p.configured))} onChange={e => { setAiActionResult(null); setAiFallbackEnabled(e.target.checked); }} />
               <span><b>Automatic provider fallback</b><small>Use another configured provider during a temporary outage or quota limit.{aiProvider === "openai" ? " If Gemini is unavailable, another OpenAI model may be tried." : !aiProviders.some(p => p.id === "openai" && p.configured) ? " Configure OPENAI_API_KEY on the server to enable fallback." : ""}</small></span>
             </label>
             <div style={{ display: "flex", gap: 8, marginTop: 12, flexWrap: "wrap" }}>

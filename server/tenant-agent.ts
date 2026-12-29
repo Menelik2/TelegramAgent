@@ -3,6 +3,7 @@ import { checkOperationDeadline, operationSignal, withoutOperationDeadline } fro
 import { tenantCredential, tenantCredentialStatus } from "./tenant-credentials.js";
 import { tenantWorkerMode } from "./tenant-worker-config.js";
 import { generateReply, isAiConfigured } from "./ai.js";
+import { buildConversationContext } from "./conversation-context.js";
 import { decideReply, safeText } from "./policy.js";
 import { tenantDashboardUrl } from "./tenant-dashboard.js";
 import { tenantAccount, tenantDailyReplyLimit, tenantDb, tenantFinish, tenantAiHistory, requireTenantDraftStorage, TenantSchemaError, eq, type TenantAccount, type TenantConnection, type TenantJob, type TenantMessage } from "./tenant-store.js";
@@ -317,16 +318,12 @@ export async function processTenantJob(job: TenantJob): Promise<void> {
       await tenantFinish(job, readiness === "failed" ? "failed" : "cancelled");
       return;
     }
-    const [conversation] = await tenantDb<Array<{ auto_send_since?: string | null }>>(
-      `tenant_conversations?owner_id=${eq(job.owner_id)}&connection_id=${eq(job.connection_id)}&chat_id=${eq(job.chat_id)}&limit=1`
+    const [conversation] = await tenantDb<Array<{ auto_send_since?: string | null; contact_label?: string | null }>>(
+      `tenant_conversations?select=auto_send_since,contact_label&owner_id=${eq(job.owner_id)}&connection_id=${eq(job.connection_id)}&chat_id=${eq(job.chat_id)}&limit=1`
     );
     const since = conversation?.auto_send_since;
-    const context = history.reverse().flatMap(m => {
-      if (!since) return m.direction === "incoming" ? ["Contact: " + m.body] : [];
-      if (m.direction === "outgoing" && new Date(m.created_at) < new Date(since)) return [];
-      const author = m.direction === "incoming" ? "Contact" : m.ai_generated ? "Agent" : "Owner writing example";
-      return [JSON.stringify({ author, text: m.body.slice(0, 760) })];
-    }).join("\n").slice(-16000);
+    const contactName = conversation?.contact_label?.trim() || "Contact";
+    const context = buildConversationContext(history, { contactName, since });
     const replyInput = { incomingText: message.body, tone: account.tone, language: account.language, replyLength: "natural conversation", recentContext: context };
     const provider = credential ? { provider: "gemini" as const, model: credential.model, fallbackEnabled: false, apiKey: credential.apiKey } : undefined;
     let reply: string;
